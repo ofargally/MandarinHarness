@@ -45,6 +45,7 @@ const { POST: createChatRoute } = await import("../app/api/chats/route.ts");
 const { GET: getChatRoute } = await import("../app/api/chats/[id]/route.ts");
 
 const host = await getPluginHost();
+await host.setCommunityEnabled(true);
 await host.setEnabled(PLUGIN, true);
 const ctx = await host.call(PLUGIN, "context") as PluginBackendContext;
 type Control = { fail: boolean; gate: ((batch: PluginRecordBatch) => Promise<void>) | null };
@@ -241,7 +242,7 @@ describe("P2 — the session kind replaces only its phase text and narrows nativ
 		try {
 			const resolved = host.resolveSessionKind(`${PLUGIN}:custom-prompt`);
 			if (resolved.status !== "available" || resolved.definition.shape !== "teaching") throw Error("unavailable");
-			definition.prompts.teacher[0]!.text = "Mutation";
+			assert.ok(Reflect.set(definition.prompts.teacher[0]!, "text", "Mutation"));
 			const { prober, teacher } = resolved.definition.prompts;
 			assert.equal(composeSessionKindInstructions("prober", prober), "Only this.");
 			assert.equal(composeSessionKindInstructions("teacher", teacher), ["Before", hostText, "After"].join("\n\n---\n\n"));
