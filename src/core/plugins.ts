@@ -3,7 +3,7 @@
  * runtime imports of these source helpers/constants or private host modules. */
 import type { AssistantMessage, AssistantMessageEvent, Context, SimpleStreamOptions, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import type { TSchema } from "typebox";
+import type { Static, TSchema } from "typebox";
 import type { ChatRecord, ChatListItem, ChatKind } from "./contracts/chat.ts";
 import type { LhMessage } from "./native-messages.ts";
 import type { ModelCatalogResponse } from "./contracts/models.ts";
@@ -66,14 +66,38 @@ export interface PluginKindSummary {
 export interface PluginSessionKindSummary extends PluginKindSummary {
 	/** The record it extracts into: "graph" or a full record kind id. */
 	record: string;
+	/** The lifecycle it runs. The host always sets it; read an absent value as "teaching". */
+	shape?: PluginSessionShape;
 	/** Trusted SVG markup, when the definition supplies one. */
 	icon?: string;
+	/** The sidebar group the kind sits in, when the definition supplies one. */
+	group?: PluginSessionKindGroup;
+	/** The short tag on this kind's sessions in the session list, when supplied. */
+	badge?: string;
+}
+/** Where a session kind sits in the sidebar's collapsible group. Kinds of one
+ * plugin with the same `id` form one group, drawn once its kinds span two or
+ * more rows; with a single row its kinds stay plain doors. Kinds with the same
+ * `row` share a row; kinds with the same `row` and `action` are variants of
+ * that action. The group also replaces its kinds' filter tabs with one tab. */
+export interface PluginSessionKindGroup {
+	/** Local id (lowercase words joined by hyphens), unique within the plugin. */
+	id: string;
+	/** The group's name on its door and filter tab (the first kind's label wins). */
+	label: string;
+	/** The row this kind sits on, e.g. a language name. */
+	row: string;
+	/** The row action this kind starts, e.g. "Lesson". While the group is not drawn,
+	 * it also names the kind's filter tab when the kind's label repeats the row. */
+	action: string;
 }
 /** Host-derived summary of a registered record kind. */
 export interface PluginRecordKindSummary extends PluginKindSummary {
 	chunkTokens: number;
 	/** Whether the record can remove one session's traces (offered on deletion). */
 	purge: boolean;
+	/** False when home draws no new-session composer on this record's page. Absent means it is drawn. */
+	composer?: false;
 }
 export interface PluginNotification {
 	pluginId: string;
@@ -163,6 +187,37 @@ export interface PluginTools {
 	 * than replacing host tools. Honor each tool execution's cancellation signal. */
 	create(context: PluginToolContext): AgentTool<any>[];
 }
+/** The host tools that pose a question or a practice problem. */
+export type PluginFieldToolName = "quiz" | "probe" | "explain" | "recall" | "problem";
+export interface PluginToolFieldContext extends PluginToolContext {
+	/** The host tool being called. */
+	readonly tool: PluginFieldToolName;
+}
+/** One extra argument on the host's question and problem tools. Always required. */
+export interface PluginToolField<T extends TSchema = TSchema> {
+	/** Argument name: a lowercase letter, then up to 31 letters, digits or underscores. */
+	name: string;
+	/** Set to true to take the place of a host argument with the same name on the tools
+	 * that have one (today: `target` on `problem`). The host then never sees the value:
+	 * its own handling and checks for that argument are skipped, as if it was left out.
+	 * Without this flag, a name the tool already has omits this plugin's contribution. */
+	replace?: boolean;
+	/** Schema of the value, with a nonempty description. The description is what the
+	 * model reads. Do not wrap it in Type.Optional: the field is always required. */
+	schema: T;
+	/** Runs when the model calls the tool, before the host poses anything.
+	 * Return the problems to refuse the call; the model sees them and can call again
+	 * in the same turn. Return an empty list to accept. If it throws, the call goes
+	 * ahead and the plugin gets a warning. */
+	validate?(value: Static<T>, context: PluginToolFieldContext): string[] | Promise<string[]>;
+}
+/** Adds a field to quiz, probe, explain, recall and problem, for the chats the plugin picks. */
+export interface PluginToolFields {
+	agents: PluginAgentKind[];
+	/** Called once per turn with the frozen chat and agent. Return nothing for a chat
+	 * the plugin doesn't care about: that chat's tools stay exactly as the host built them. */
+	create(context: PluginToolContext): PluginToolField | null | undefined;
+}
 /** Per-phase native tool delta, in the shape of the user's tool toggles:
  * `false` removes that native tool; absent or `true` keeps it. A user's own
  * `false` still wins. probe_done (prober) and plan_init (teacher) are always kept. */
@@ -175,20 +230,40 @@ export type PluginSessionKindToolDelta = Record<string, boolean>;
 export type PluginSessionKindPrompt = string | readonly PluginPromptPart[];
 export type PluginPromptPart = { readonly text: string } | { readonly segment: string };
 
-/** A teaching-shaped session kind (prober → probe_done → teacher). Other
- * plugins' matching instruction contributions still apply additively. */
-export interface PluginSessionKindDefinition {
+/** The lifecycle a session kind runs: "teaching" (prober → probe_done → teacher)
+ * or "practice" (the practice agent from the first turn: problem + conclude). */
+export type PluginSessionShape = "teaching" | "practice";
+interface PluginSessionKindDefinitionBase {
 	/** Local id (lowercase words joined by hyphens); the full id is "<pluginId>:<id>". */
 	id: string;
 	label: string;
 	/** The record this kind extracts into: "graph" or any plugin's full record kind id. */
 	record: string;
+	/** Trusted SVG markup for the host's doors, mode switch and session rows. */
+	icon?: string;
+	/** Draws this kind inside a collapsible sidebar group; see PluginSessionKindGroup. */
+	group?: PluginSessionKindGroup;
+	/** A short tag (at most 4 characters, e.g. "ZH") the session list shows on this
+	 * kind's sessions in place of the kind's icon. */
+	badge?: string;
+}
+/** A teaching-shaped session kind (prober → probe_done → teacher); the default
+ * when `shape` is absent. */
+export interface PluginTeachingSessionKindDefinition extends PluginSessionKindDefinitionBase {
+	shape?: "teaching";
 	/** This kind's job and method for each phase. */
 	prompts: { prober: PluginSessionKindPrompt; teacher: PluginSessionKindPrompt };
 	tools?: { prober?: PluginSessionKindToolDelta; teacher?: PluginSessionKindToolDelta };
-	/** Trusted SVG markup for the host's doors, mode switch and session rows. */
-	icon?: string;
 }
+/** A practice-shaped session kind: one practice phase. `conclude` is always kept. */
+export interface PluginPracticeSessionKindDefinition extends PluginSessionKindDefinitionBase {
+	shape: "practice";
+	/** This kind's job and method for the practice phase. */
+	prompts: { practice: PluginSessionKindPrompt };
+	tools?: { practice?: PluginSessionKindToolDelta };
+}
+/** Other plugins' matching instruction contributions still apply additively. */
+export type PluginSessionKindDefinition = PluginTeachingSessionKindDefinition | PluginPracticeSessionKindDefinition;
 /** One host-chunked batch of a session's raw saved transcript. */
 export interface PluginRecordBatch {
 	/** Full record kind id. */
@@ -211,6 +286,8 @@ export interface PluginRecordKindDefinition {
 	label: string;
 	/** Uncovered raw-transcript tokens that start extraction; default 4096, minimum 500. */
 	chunkTokens?: number;
+	/** False hides home's new-session composer on this record's page. Default true. */
+	composer?: boolean;
 	/** Fold one batch into the record. Resolving marks the batch covered; rejecting
 	 * leaves it uncovered for a later retry. Delivery is at-least-once: make writes
 	 * idempotent by batchId. The host runs extraction batches and purge hooks
@@ -223,6 +300,35 @@ export interface PluginRecordKindDefinition {
 	 * another write to this record kind. Honor the signal and await all record
 	 * writes. Without purge, deletion keeps the plugin's record data untouched. */
 	purge?(chatId: string, signal: AbortSignal): void | Promise<void>;
+}
+/** What `ctx.records.extractNow(chatId)` did. Refusals and busy are ordinary
+ * results: nothing was extracted and nothing is queued. */
+export type PluginExtractNowResult =
+	/** Every uncovered message was delivered in `batches` batches and is covered now. */
+	| { status: "done"; batches: number }
+	/** Nothing uncovered: the chat's whole transcript is already covered. */
+	| { status: "nothing" }
+	/** The chat is extracting right now (a turn trigger, the Extract item or another call). */
+	| { status: "busy" }
+	/** No saved chat has this id. */
+	| { status: "missing" }
+	/** `not-own-record`: the chat extracts into the graph, another plugin's record or
+	 * nothing. `extraction-off`: the learner turned this record's extraction off.
+	 * `re-entry`: called from inside this plugin's extract or purge, which hold the
+	 * record's queue. `unavailable`: the chat's session kind or record is not
+	 * registered right now. */
+	| { status: "refused"; reason: "not-own-record" | "extraction-off" | "re-entry" | "unavailable" }
+	/** A batch rejected or was cancelled; batches before it stay covered and the rest
+	 * stays uncovered for a later run. */
+	| { status: "failed" | "aborted"; batches: number; error: string };
+/** Host calls on the plugin's own record kinds. */
+export interface PluginRecords {
+	/** Extract everything uncovered in one chat into this plugin's record now, below
+	 * the record's chunkTokens too. Runs through the same queue, batching, coverage
+	 * and at-least-once delivery as the turn trigger, and resolves when the run ends.
+	 * Never await it from inside extract or purge (it refuses: `re-entry`).
+	 * Invalid chat ids throw. */
+	extractNow(chatId: string): Promise<PluginExtractNowResult>;
 }
 /** Backend activation scope, once per enabled plugin per server, not per window.
  * Trusted Node code must cooperate with cancellation; no forced process isolation. */
@@ -258,6 +364,14 @@ export interface PluginBackendContext {
 	 * Invalid registration throws; per-turn factory/collision errors omit this
 	 * plugin's contribution. Returned unregister affects future turns. */
 	registerTools(contribution: PluginTools): () => void;
+	/** Add a required argument to the host question and problem tools for selected agent
+	 * kinds: teacher quiz and explain, prober probe and recall, practice problem. The field
+	 * leads the argument order. Invalid registration throws; a per-turn factory or name
+	 * error omits this plugin's contribution for that turn. Returned unregister affects
+	 * future turns. Not applied to ask_user_question or to question and problem types
+	 * registered by plugins. A field with `replace: true` takes the place of a host
+	 * argument of the same name. */
+	registerToolFields(contribution: PluginToolFields): () => void;
 	/** Register a type in the host-owned native probe/teach lifecycle with optional
 	 * plugin validation/grading. Invalid/duplicate definitions throw; returned
 	 * unregister removes availability and aborts this definition's scope. */
@@ -270,13 +384,15 @@ export interface PluginBackendContext {
 	 * results must be JSON-compatible; validate input in the handler. Invalid or
 	 * duplicate names throw. Returns unregister; this is not an arbitrary HTTP API. */
 	handle(name: string, handler: (input: unknown) => unknown | Promise<unknown>): () => void;
-	/** Register a teaching-shaped session kind. Invalid or duplicate definitions throw.
+	/** Register a teaching- or practice-shaped session kind. Invalid or duplicate definitions throw.
 	 * Unregister makes its saved sessions read-only until it is registered again. */
 	registerSessionKind(definition: PluginSessionKindDefinition): () => void;
 	/** Register a record kind whose coverage the host keeps under
 	 * dataDirectory/records/<id>/ (reserved). Invalid or duplicate definitions throw;
 	 * unregister pauses its extraction (retried later), not saved records. */
 	registerRecordKind(definition: PluginRecordKindDefinition): () => void;
+	/** Host calls on this plugin's record kinds. */
+	records: PluginRecords;
 	/** Live app hints and plugin-scoped notifications, not a durable event log. */
 	events: {
 		/** Observe supported app events until unsubscribe or activation cleanup.
@@ -338,6 +454,34 @@ export interface PluginAction {
 	 * invocation while busy and reports thrown/rejected errors. Session view data
 	 * is captured once before invocation and remains detached across awaits. */
 	run(context: PluginActionContext): void | Promise<void>;
+}
+/** Where a selection came from. Only tutor messages today; more kinds may be added. */
+export type PluginSelectionSource = { kind: "message"; messageId: string };
+/** Frozen copy of the learner's selected tutor text. Never contains page nodes. */
+export interface PluginSelection {
+	readonly text: string;
+	readonly source: Readonly<PluginSelectionSource>;
+	readonly selector: Readonly<{ start: number; end: number; prefix: string; suffix: string }>;
+	readonly sessionId: string;
+	readonly kind: "teaching" | "practice";
+}
+/** One plugin button on the selection toolbar over selected tutor text. */
+export interface PluginSelectionAction {
+	id: string;
+	label: string;
+	/** Defaults to `label`. */
+	ariaLabel?: string;
+	/** Trusted plugin SVG markup, like PluginAction.icon. Falls back to the puzzle icon. */
+	icon?: string;
+	/** Sync. Default: always shown. A throw hides the button. */
+	visible?: (selection: PluginSelection) => boolean;
+	/** Sync. A non-null string replaces the label and disables the button
+	 * (e.g. "Shorten selection"). A throw hides the button. */
+	disabledLabel?: (selection: PluginSelection) => string | null;
+	/** Returning exactly `false` synchronously keeps the toolbar open (not handled).
+	 * Anything else, including a promise, closes it at once. Throws and
+	 * rejections are reported like action errors. */
+	run(selection: PluginSelection): void | boolean | Promise<void>;
 }
 /** Registration alone never creates chrome. Each placement is explicit. */
 export type PluginActionPlacement =
@@ -408,6 +552,9 @@ export interface PluginFrontendContext {
 	placeAction(placement: PluginActionPlacement): () => void;
 	/** Explicitly notify the host when dynamic action enabled state changes. */
 	refreshActions(): void;
+	/** Add a button to the selection toolbar over selected tutor text (teaching and
+	 * practice transcripts). Invalid/duplicate IDs throw. Returns unregister. */
+	registerSelectionAction(action: PluginSelectionAction): () => void;
 	/** Register learner-input preparation under this plugin's identity. Invalid or
 	 * duplicate definitions throw; returned unregister aborts its captured scope.
 	 * Acceptance, retry and draft-retention rules remain host-owned. */

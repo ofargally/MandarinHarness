@@ -108,10 +108,10 @@ test("a successful pose stops a mixed batch despite a failed sibling; ordinary r
 	persistTurn(store as any, "fixture", 1, canonical, false);
 	assert(record.messages.some(message => message.role === "toolResult" && message.toolCallId === "bad"));
 	assert(pendingPluginQuestionOf(record.messages));
-	const failed = projectView(canonical).flatMap(message => message.parts).find(part => part.pluginQuestion?.status === "attempt")!;
-	assert(failed, "failed native authoring remains classified before generic tool rendering");
-	assert.equal(failed.errorText, undefined);
-	assert.equal(failed.input, undefined, "the view never provides authored private payload to the generic raw trace");
+	// The failed attempt is retried by the posed call of the same tool in the same turn, so the view hides it.
+	const parts = projectView(canonical).flatMap(message => message.parts);
+	assert.equal(parts.some(part => part.toolCallId === "bad"), false, "neither a plugin part nor a generic raw trace for the failed attempt");
+	assert.deepEqual(parts.filter(part => part.pluginQuestion).map(part => [part.toolCallId, part.pluginQuestion!.status]), [["call~2", "posed"]], "only the posed call, its id made unique");
 });
 
 test("native validated-call object binding distinguishes identical IDs within one message and replay remains visibility-only", async () => {
@@ -265,4 +265,21 @@ test("chat-handler saves the genuine native answer before teacher construction, 
 		assert.equal((stores.chatStore.getChat(compatChat.id)!.messages.at(-1) as any).details.reason, "incompatible");
 		assert.equal(isTurnRunning(compatChat.id), false, "compatibility cancellation never runs the teacher");
 	} finally { global.__lhPlugins = previous; }
+});
+
+test("confidence: saved on the answer per sub-question, rounded and clamped, given to the model, absent when none is sent", async () => {
+	const { canonical } = await nativePose();
+	const snapshot = pendingPluginQuestionOf(canonical)!;
+	const available = () => ({ status: "available" as const, definition, signal: contribution.signal, requireActive() {} });
+	const answer = (confidence?: unknown) => preparePluginQuestionAnswer({ id: "fixture", messages: canonical }, { type: "plugin-question-answer", questionId: snapshot.questionId, occurrence: snapshot.occurrence, answer: "x", thinking: "", ...(confidence !== undefined ? { confidence: confidence as never } : {}) }, available)[0]! as any;
+	const result = answer({ "1": 70, "3": 30.4, high: 140, low: -5 });
+	assert.deepEqual(result.details.confidence, { "1": 70, "3": 30, high: 100, low: 0 });
+	const modelText = (toLlmMessages([...canonical, result]).at(-1) as any).content.map((part: any) => part.text ?? "").join("");
+	assert.deepEqual(JSON.parse(modelText).confidence, { "1": 70, "3": 30, high: 100, low: 0 }, "the model reads it as on a quiz answer");
+	assert.equal(pendingPluginQuestionOf([...canonical, result]), undefined, "the answer with confidence resolves the question");
+	assert.equal("confidence" in answer().details, false, "no slider, no field");
+	assert.equal("confidence" in answer({}).details, false, "an empty map is left out");
+	for (const bad of [5, [70], { "bad id": 70 }, { a: "70" }, { a: Number.POSITIVE_INFINITY }, Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`q${i}`, 50]))]) {
+		assert.throws(() => answer(bad), /onfidence/, JSON.stringify(bad));
+	}
 });

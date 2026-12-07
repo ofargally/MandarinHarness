@@ -17,14 +17,15 @@ import {
 import { practiceTools, createPracticeGate, type PracticeGate, type PracticeToolContext } from "./tools/practice.ts";
 import { pluginProblemTools, isPluginProblemPoseAcknowledgment, type NativePluginProblemContribution } from "./plugin-problem-tools.ts";
 import { healToolRecord, withArgumentHeal } from "./tools/heal.ts";
+import { PLUGIN_FIELD_TOOLS, withPluginFields, type PluginToolFieldContribution } from "./tools/plugin-fields.ts";
 import { sendToUserApplies, sendToUserTool } from "./tools/send-to-user.ts";
 import { makeNarrationGuard, narrationGuardApplies, SEND_TO_USER_DELIVERY_RULE } from "./narration-guard.ts";
 import { createReadTool, readTool } from "./tools/read.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
 import { QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
-import type { PluginSessionKindDefinition, PluginSessionKindPrompt, PluginToolContext } from "../core/plugins.ts";
+import type { PluginSessionKindPrompt, PluginToolContext } from "../core/plugins.ts";
 import type { ChatKind } from "../core/contracts/chat.ts";
-import { applySessionKindToolDelta } from "../core/plugin-session-kinds.ts";
+import { applySessionKindToolDelta, type SessionKindPhase } from "../core/plugin-session-kinds.ts";
 import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
 import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
@@ -96,13 +97,17 @@ export function composeInstructions(kind: AgentKind, switches?: Record<string, b
 }
 
 /** A string replaces the native phase fragments. An ordered recipe replaces
- * the whole phase prompt, including the shared base and appendix. */
-export function composeSessionKindInstructions(phase: "prober" | "teacher", prompt: PluginSessionKindPrompt, switches: Record<string, boolean> = {}): string {
+ * the whole phase prompt, including the shared base and appendix. Practice
+ * composes no shared base, so its string form is the kind text followed by
+ * the practice phase's shared appendix. */
+export function composeSessionKindInstructions(phase: SessionKindPhase, prompt: PluginSessionKindPrompt, switches: Record<string, boolean> = {}): string {
 	let texts: string[];
 	if (typeof prompt === "string") {
-		const [base = "", ...appendix] = effectivePromptSegments(phase, switches).filter((s) => s.shared)
-			.map((s) => s.enabled ? s.overrideText! : s.sourceText);
-		texts = [base, prompt, ...appendix];
+		const shared = effectivePromptSegments(phase, switches).filter((s) => s.shared);
+		const textOf = (s: (typeof shared)[number]) => s.enabled ? s.overrideText! : s.sourceText;
+		const base = shared.filter((s) => s.path === "system-prompt.md").map(textOf);
+		const appendix = shared.filter((s) => s.path !== "system-prompt.md").map(textOf);
+		texts = [...base, prompt, ...appendix];
 	} else {
 		const referenced = referencedPromptTexts(prompt.flatMap((part) => "segment" in part ? [part.segment] : []), switches);
 		texts = prompt.map((part) => "segment" in part ? referenced.get(part.segment)! : part.text);
@@ -114,10 +119,11 @@ export function composeSessionKindInstructions(phase: "prober" | "teacher", prom
 export interface AgentSessionKind {
 	/** Exact kind id: "teach", "practice" or "<pluginId>:<localId>". */
 	id: ChatKind;
-	/** Plugin kinds only: per-phase prompt text or full ordered recipes. */
-	prompts?: PluginSessionKindDefinition["prompts"];
+	/** Plugin kinds only: per-phase prompt text or full ordered recipes, for
+	 *  the phases the kind's shape runs. */
+	prompts?: Readonly<Partial<Record<SessionKindPhase, PluginSessionKindPrompt>>>;
 	/** Plugin kinds only: per-phase native tool delta (false removes; forced tools stay). */
-	tools?: { prober: Readonly<Record<string, boolean>>; teacher: Readonly<Record<string, boolean>> };
+	tools?: Readonly<Partial<Record<SessionKindPhase, Readonly<Record<string, boolean>>>>>;
 }
 
 // The switch-free source composition, cached per kind (module-load once).
@@ -157,11 +163,12 @@ export interface AgentBuildOptions {
 	tools?: Record<string, AgentTool<any>>;
 	/** Server-owned per-turn resolver. Additive only; explicit tools test overrides
 	 * bypass contributions entirely. No conversation identity means no factory call. */
-	pluginContributions?: (context: PluginToolContext, reservedToolNames: readonly string[]) => {
+	pluginContributions?: (context: PluginToolContext, reservedToolNames: readonly string[], fieldToolProperties?: Readonly<Record<string, readonly string[]>>) => {
 		instructions: readonly string[];
 		tools: readonly AgentTool<any>[];
 		questionTypes?: readonly NativePluginQuestionContribution[];
 		problemTypes?: readonly NativePluginProblemContribution[];
+		toolFields?: readonly PluginToolFieldContribution[];
 	};
 	/** The resolved per-user tool toggles (core/pending EnabledTools — the
 	 *  2026-09-19 P2 bridge: Platform's chat-handler passes
@@ -242,17 +249,16 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const narrationGuard = narrationGuardApplies(kind, engine.model, opts.tools !== undefined);
 	const narrationHooks = narrationGuard ? makeNarrationGuard() : undefined;
 	const sessionKindId: ChatKind = opts.sessionKind?.id ?? (kind === "practice" ? "practice" : "teach");
-	const kindPhase = kind === "practice" ? undefined : kind;
-	const kindPrompt = kindPhase ? opts.sessionKind?.prompts?.[kindPhase] : undefined;
+	const kindPrompt = opts.sessionKind?.prompts?.[kind];
 	const composedPrompt = kindPrompt !== undefined
-		? composeSessionKindInstructions(kindPhase!, kindPrompt, opts.promptSwitches)
+		? composeSessionKindInstructions(kind, kindPrompt, opts.promptSwitches)
 		: opts.promptSwitches
 			? composeInstructions(kind, opts.promptSwitches)
 			: composedInstructions[kind]!;
 	// A session kind's tool delta narrows the NATIVE phase tools only (user
 	// toggles already applied — false wins either way; forced tools stay).
-	const kindTools = kindPhase && opts.tools === undefined ? opts.sessionKind?.tools?.[kindPhase] : undefined;
-	const phaseTools = kindTools ? applySessionKindToolDelta(tools, kindTools, kindPhase!) : tools;
+	const kindTools = opts.tools === undefined ? opts.sessionKind?.tools?.[kind] : undefined;
+	const phaseTools = kindTools ? applySessionKindToolDelta(tools, kindTools, kind) : tools;
 	const builtinPrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
 	// Bind native read and preserve the kind/model-aware Claude output gate
 	// before resolving additive plugins. Explicit registries remain caller-owned.
@@ -264,9 +270,18 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			? [withArgumentHeal(sendToUserTool)]
 			: []),
 	];
+	// The host tools that take plugin fields this turn, with their own argument names.
+	const fieldTools: readonly string[] = PLUGIN_FIELD_TOOLS[kind];
+	const fieldToolProperties = Object.fromEntries(builtinTools.filter(tool => fieldTools.includes(tool.name))
+		.map(tool => [tool.name, Object.keys((tool.parameters as { properties?: object }).properties ?? {})]));
 	const contributions = opts.tools === undefined && opts.chatId && opts.pluginContributions
-		? opts.pluginContributions({ chatId: opts.chatId, agent: kind, sessionKindId }, [...CONVERSATION_TOOL_NAMES, ...builtinTools.map(tool => tool.name)])
+		? opts.pluginContributions({ chatId: opts.chatId, agent: kind, sessionKindId }, [...CONVERSATION_TOOL_NAMES, ...builtinTools.map(tool => tool.name)], fieldToolProperties)
 		: undefined;
+	// No field this turn: the very same host tool objects.
+	const toolFields = contributions?.toolFields;
+	const hostTools = toolFields?.length && opts.chatId
+		? builtinTools.map(tool => fieldTools.includes(tool.name) ? withPluginFields(tool, toolFields, { chatId: opts.chatId!, agent: kind, sessionKindId }) : tool)
+		: builtinTools;
 	const questionLedger = contributions?.questionTypes?.length && opts.chatId
 		? new PluginQuestionLedger(contributions.questionTypes, opts.chatId, nodeExists) : undefined;
 	const problemTools = kind === "practice" && practice && opts.chatId
@@ -287,7 +302,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			systemPrompt,
 			model: engine.model,
 			thinkingLevel: engine.level,
-			tools: contributions ? [...builtinTools, ...contributions.tools, ...(questionLedger?.tools ?? []), ...problemTools] : builtinTools,
+			tools: contributions ? [...hostTools, ...contributions.tools, ...(questionLedger?.tools ?? []), ...problemTools] : builtinTools,
 			messages: opts.messages ?? [],
 		},
 		streamFn: engine.streamFn,

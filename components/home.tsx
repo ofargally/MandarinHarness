@@ -23,7 +23,7 @@ import type { ChatKind, TurnUsage } from "@/src/core";
 import { MenuShell } from "@/components/menu-shell";
 import { PluginMountPoint } from "@/components/plugins";
 import { SessionKindIcon, useKindCatalog } from "@/components/session-kind-icon";
-import { GRAPH_RECORD_ID, kindsForRecord, type HomeRecord } from "@/components/session-kind-catalog";
+import { GRAPH_RECORD_ID, kindsForRecord, showsComposer, type HomeRecord } from "@/components/session-kind-catalog";
 
 /** Home's shown record, persisted client-side (stage C, owner C2). */
 const HOME_RECORD_KEY = "lh:home-record";
@@ -195,6 +195,8 @@ export function Home({
 	const onGraph = record.id === GRAPH_RECORD_ID;
 	const kinds = useMemo(() => kindsForRecord(kindCatalog, record.id), [kindCatalog, record.id]);
 	const mode: ChatKind = kinds.some((kind) => kind.id === chosenMode) ? chosenMode : kinds[0]?.id ?? "teach";
+	// The chosen kind's shape: practice-shaped kinds read as practice here.
+	const practiceShaped = kinds.find((kind) => kind.id === mode)?.shape === "practice";
 	const [practiceProps, setPracticeProps] = useState<{ id: string; name: string; statement: string }[]>([]);
 	const [chainSelectOpen, setChainSelectOpen] = useState(false);
 	// The chain table is CONTROLLED off this id set (the lifted pick).
@@ -317,7 +319,7 @@ export function Home({
 			    OVER the graph (no gradient: the graph runs clean under it to the
 			    bottom edge). Matches chat.tsx's DOCK geometry (max-w-[46rem]
 			    px-4) so nothing shifts when a session starts (owner). */}
-			{kinds.length > 0 && !recordPending && <div className="pointer-events-none absolute inset-x-0 bottom-0 pb-5">
+			{showsComposer(record, kinds) && !recordPending && <div className="pointer-events-none absolute inset-x-0 bottom-0 pb-5">
 				<div className="pointer-events-auto mx-auto w-full max-w-[46rem] px-4">
 					{/* The pick bar (owner vision, 2026-10-04): the chain
 					    table's selection is PERSISTENT — picked
@@ -327,7 +329,7 @@ export function Home({
 					    shows the pick HINT so the affordance is discoverable;
 					    teaching mode with nothing picked renders nothing. */}
 					<ComposerActions
-						picker={onGraph && (practiceProps.length > 0 || mode === "practice") && (
+						picker={onGraph && (practiceProps.length > 0 || practiceShaped) && (
 							<NodePickerControl
 								count={practiceProps.length}
 								onOpen={() => setChainSelectOpen(true)}
@@ -383,7 +385,7 @@ export function Home({
 								void start();
 							}
 						}}
-						placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
+						placeholder={practiceShaped ? "What do you want to practice?" : "What do you want to learn?"}
 						autoFocus
 						className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 					/>

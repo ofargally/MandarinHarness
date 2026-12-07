@@ -13,6 +13,8 @@
 - [PluginCleanup](#plugincleanup)
 - [PluginCodeBlockProps](#plugincodeblockprops)
 - [PluginCodeBlockRenderer](#plugincodeblockrenderer)
+- [PluginExtractNowResult](#pluginextractnowresult)
+- [PluginFieldToolName](#pluginfieldtoolname)
 - [PluginFrontendContext](#pluginfrontendcontext)
 - [PluginFrontendModule](#pluginfrontendmodule)
 - [PluginGraphFileData](#plugingraphfiledata)
@@ -26,17 +28,29 @@
 - [PluginManifest](#pluginmanifest)
 - [PluginNotification](#pluginnotification)
 - [PluginPageActionContext](#pluginpageactioncontext)
+- [PluginPracticeSessionKindDefinition](#pluginpracticesessionkinddefinition)
 - [PluginPromptPart](#pluginpromptpart)
 - [PluginRecordBatch](#pluginrecordbatch)
 - [PluginRecordKindDefinition](#pluginrecordkinddefinition)
 - [PluginRecordKindSummary](#pluginrecordkindsummary)
+- [PluginRecords](#pluginrecords)
 - [PluginRecordView](#pluginrecordview)
+- [PluginSelection](#pluginselection)
+- [PluginSelectionAction](#pluginselectionaction)
+- [PluginSelectionSource](#pluginselectionsource)
 - [PluginSessionKindDefinition](#pluginsessionkinddefinition)
+- [PluginSessionKindDefinitionBase](#pluginsessionkinddefinitionbase) — supporting declaration
+- [PluginSessionKindGroup](#pluginsessionkindgroup)
 - [PluginSessionKindPrompt](#pluginsessionkindprompt)
 - [PluginSessionKindSummary](#pluginsessionkindsummary)
 - [PluginSessionKindToolDelta](#pluginsessionkindtooldelta)
+- [PluginSessionShape](#pluginsessionshape)
 - [PluginSettingsRegistration](#pluginsettingsregistration)
+- [PluginTeachingSessionKindDefinition](#pluginteachingsessionkinddefinition)
 - [PluginToolContext](#plugintoolcontext)
+- [PluginToolField](#plugintoolfield)
+- [PluginToolFieldContext](#plugintoolfieldcontext)
+- [PluginToolFields](#plugintoolfields)
 - [PluginToolRenderer](#plugintoolrenderer)
 - [PluginToolRenderProps](#plugintoolrenderprops)
 - [PluginTools](#plugintools)
@@ -284,11 +298,13 @@ export interface PluginBackendContext {
     createBackgroundTool<T extends TSchema>(context: PluginToolContext, definition: PluginBackgroundTool<T>): AgentTool<T>;
     registerInstructions(contribution: PluginInstructions): () => void;
     registerTools(contribution: PluginTools): () => void;
+    registerToolFields(contribution: PluginToolFields): () => void;
     registerQuestionType<Q extends TSchema, A extends TSchema>(definition: PluginQuestionTypeDefinition<Q, A>): () => void;
     registerProblemType<Q extends TSchema, S extends TSchema>(definition: PluginProblemTypeDefinition<Q, S>): () => void;
     handle(name: string, handler: (input: unknown) => unknown | Promise<unknown>): () => void;
     registerSessionKind(definition: PluginSessionKindDefinition): () => void;
     registerRecordKind(definition: PluginRecordKindDefinition): () => void;
+    records: PluginRecords;
     events: {
         on(listener: (event: ServerEvent) => void): () => void;
         emit(topic: string, data?: unknown): void;
@@ -296,7 +312,7 @@ export interface PluginBackendContext {
 }
 ```
 
-**Related types:** [PluginAgentService](plugin-agents.md#pluginagentservice), [PluginBackgroundTool](plugin-workers.md#pluginbackgroundtool), [PluginCleanup](plugins.md#plugincleanup), [PluginInference](plugins.md#plugininference), [PluginInstructions](plugins.md#plugininstructions), [PluginLearningData](plugins.md#pluginlearningdata), [PluginManifest](plugins.md#pluginmanifest), [PluginProblemTypeDefinition](plugin-problems.md#pluginproblemtypedefinition), [PluginQuestionTypeDefinition](plugin-questions.md#pluginquestiontypedefinition), [PluginRecordKindDefinition](plugins.md#pluginrecordkinddefinition), [PluginSessionKindDefinition](plugins.md#pluginsessionkinddefinition), [PluginToolContext](plugins.md#plugintoolcontext), [PluginTools](plugins.md#plugintools), [PluginWorkerService](plugin-workers.md#pluginworkerservice), [ServerEvent](events.md#serverevent).
+**Related types:** [PluginAgentService](plugin-agents.md#pluginagentservice), [PluginBackgroundTool](plugin-workers.md#pluginbackgroundtool), [PluginCleanup](plugins.md#plugincleanup), [PluginInference](plugins.md#plugininference), [PluginInstructions](plugins.md#plugininstructions), [PluginLearningData](plugins.md#pluginlearningdata), [PluginManifest](plugins.md#pluginmanifest), [PluginProblemTypeDefinition](plugin-problems.md#pluginproblemtypedefinition), [PluginQuestionTypeDefinition](plugin-questions.md#pluginquestiontypedefinition), [PluginRecordKindDefinition](plugins.md#pluginrecordkinddefinition), [PluginRecords](plugins.md#pluginrecords), [PluginSessionKindDefinition](plugins.md#pluginsessionkinddefinition), [PluginToolContext](plugins.md#plugintoolcontext), [PluginToolFields](plugins.md#plugintoolfields), [PluginTools](plugins.md#plugintools), [PluginWorkerService](plugin-workers.md#pluginworkerservice), [ServerEvent](events.md#serverevent).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -312,11 +328,13 @@ export interface PluginBackendContext {
 - [createBackgroundTool](#pluginbackendcontext-createbackgroundtool)
 - [registerInstructions](#pluginbackendcontext-registerinstructions)
 - [registerTools](#pluginbackendcontext-registertools)
+- [registerToolFields](#pluginbackendcontext-registertoolfields)
 - [registerQuestionType](#pluginbackendcontext-registerquestiontype)
 - [registerProblemType](#pluginbackendcontext-registerproblemtype)
 - [handle](#pluginbackendcontext-handle)
 - [registerSessionKind](#pluginbackendcontext-registersessionkind)
 - [registerRecordKind](#pluginbackendcontext-registerrecordkind)
+- [records](#pluginbackendcontext-records)
 - [events](#pluginbackendcontext-events)
 - [events.on](#pluginbackendcontext-eventson)
 - [events.emit](#pluginbackendcontext-eventsemit)
@@ -448,6 +466,26 @@ registerTools(contribution: PluginTools): () => void;
 
 **Returns:** `() => void`.
 
+### PluginBackendContext registerToolFields
+
+Add a required argument to the host question and problem tools for selected agent
+kinds: teacher quiz and explain, prober probe and recall, practice problem. The field
+leads the argument order. Invalid registration throws; a per-turn factory or name
+error omits this plugin's contribution for that turn. Returned unregister affects
+future turns. Not applied to ask_user_question or to question and problem types
+registered by plugins. A field with `replace: true` takes the place of a host
+argument of the same name.
+
+```ts
+registerToolFields(contribution: PluginToolFields): () => void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `contribution` | `PluginToolFields` |
+
+**Returns:** `() => void`.
+
 ### PluginBackendContext registerQuestionType
 
 Register a type in the host-owned native probe/teach lifecycle with optional
@@ -499,7 +537,7 @@ handle(name: string, handler: (input: unknown) => unknown | Promise<unknown>): (
 
 ### PluginBackendContext registerSessionKind
 
-Register a teaching-shaped session kind. Invalid or duplicate definitions throw.
+Register a teaching- or practice-shaped session kind. Invalid or duplicate definitions throw.
 Unregister makes its saved sessions read-only until it is registered again.
 
 ```ts
@@ -527,6 +565,14 @@ registerRecordKind(definition: PluginRecordKindDefinition): () => void;
 | `definition` | `PluginRecordKindDefinition` |
 
 **Returns:** `() => void`.
+
+### PluginBackendContext records
+
+Host calls on this plugin's record kinds.
+
+```ts
+records: PluginRecords;
+```
 
 ### PluginBackendContext events
 
@@ -709,6 +755,98 @@ mount(container: HTMLElement, block: PluginCodeBlockProps): void | PluginCleanup
 
 **Returns:** `void \| PluginCleanup \| Promise<void \| PluginCleanup>`.
 
+## PluginExtractNowResult
+
+Public SDK type, exported as `PluginExtractNowResult`. Import with `import type`; the SDK has no runtime exports.
+
+What `ctx.records.extractNow(chatId)` did. Refusals and busy are ordinary
+results: nothing was extracted and nothing is queued.
+
+```ts
+export type PluginExtractNowResult = {
+    status: "done";
+    batches: number;
+} | {
+    status: "nothing";
+} | {
+    status: "busy";
+} | {
+    status: "missing";
+} | {
+    status: "refused";
+    reason: "not-own-record" | "extraction-off" | "re-entry" | "unavailable";
+} | {
+    status: "failed" | "aborted";
+    batches: number;
+    error: string;
+};
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [status](#pluginextractnowresult-status) — 6 signatures/variants
+- [batches](#pluginextractnowresult-batches) — 2 signatures/variants
+- [reason](#pluginextractnowresult-reason)
+- [error](#pluginextractnowresult-error)
+
+### PluginExtractNowResult status
+
+```ts
+status: "done";
+```
+
+```ts
+status: "nothing";
+```
+
+```ts
+status: "busy";
+```
+
+```ts
+status: "missing";
+```
+
+```ts
+status: "refused";
+```
+
+```ts
+status: "failed" | "aborted";
+```
+
+### PluginExtractNowResult batches
+
+```ts
+batches: number;
+```
+
+```ts
+batches: number;
+```
+
+### PluginExtractNowResult reason
+
+```ts
+reason: "not-own-record" | "extraction-off" | "re-entry" | "unavailable";
+```
+
+### PluginExtractNowResult error
+
+```ts
+error: string;
+```
+
+## PluginFieldToolName
+
+Public SDK type, exported as `PluginFieldToolName`. Import with `import type`; the SDK has no runtime exports.
+
+The host tools that pose a question or a practice problem.
+
+```ts
+export type PluginFieldToolName = "quiz" | "probe" | "explain" | "recall" | "problem";
+```
+
 ## PluginFrontendContext
 
 Public SDK type, exported as `PluginFrontendContext`. Import with `import type`; the SDK has no runtime exports.
@@ -726,6 +864,7 @@ export interface PluginFrontendContext {
     registerAction(action: PluginAction): () => void;
     placeAction(placement: PluginActionPlacement): () => void;
     refreshActions(): void;
+    registerSelectionAction(action: PluginSelectionAction): () => void;
     registerSubmissionInterceptor(definition: PluginSubmissionInterceptor): () => void;
     refreshSubmissions(): void;
     registerSettings(mount: PluginView["mount"]): () => void;
@@ -759,7 +898,7 @@ export interface PluginFrontendContext {
 }
 ```
 
-**Related types:** [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginRecordView](plugins.md#pluginrecordview), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
+**Related types:** [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginRecordView](plugins.md#pluginrecordview), [PluginSelectionAction](plugins.md#pluginselectionaction), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -771,6 +910,7 @@ export interface PluginFrontendContext {
 - [registerAction](#pluginfrontendcontext-registeraction)
 - [placeAction](#pluginfrontendcontext-placeaction)
 - [refreshActions](#pluginfrontendcontext-refreshactions)
+- [registerSelectionAction](#pluginfrontendcontext-registerselectionaction)
 - [registerSubmissionInterceptor](#pluginfrontendcontext-registersubmissioninterceptor)
 - [refreshSubmissions](#pluginfrontendcontext-refreshsubmissions)
 - [registerSettings](#pluginfrontendcontext-registersettings) — 3 signatures/variants
@@ -892,6 +1032,21 @@ refreshActions(): void;
 ```
 
 **Returns:** `void`.
+
+### PluginFrontendContext registerSelectionAction
+
+Add a button to the selection toolbar over selected tutor text (teaching and
+practice transcripts). Invalid/duplicate IDs throw. Returns unregister.
+
+```ts
+registerSelectionAction(action: PluginSelectionAction): () => void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `action` | `PluginSelectionAction` |
+
+**Returns:** `() => void`.
 
 ### PluginFrontendContext registerSubmissionInterceptor
 
@@ -1945,6 +2100,70 @@ viewId: string;
 pathname: string;
 ```
 
+## PluginPracticeSessionKindDefinition
+
+Public SDK type, exported as `PluginPracticeSessionKindDefinition`. Import with `import type`; the SDK has no runtime exports.
+
+A practice-shaped session kind: one practice phase. `conclude` is always kept.
+
+```ts
+export interface PluginPracticeSessionKindDefinition extends PluginSessionKindDefinitionBase {
+    shape: "practice";
+    prompts: {
+        practice: PluginSessionKindPrompt;
+    };
+    tools?: {
+        practice?: PluginSessionKindToolDelta;
+    };
+}
+```
+
+**Related types:** [PluginSessionKindDefinitionBase](plugins.md#pluginsessionkinddefinitionbase), [PluginSessionKindPrompt](plugins.md#pluginsessionkindprompt), [PluginSessionKindToolDelta](plugins.md#pluginsessionkindtooldelta).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [shape](#pluginpracticesessionkinddefinition-shape)
+- [prompts](#pluginpracticesessionkinddefinition-prompts)
+- [prompts.practice](#pluginpracticesessionkinddefinition-promptspractice)
+- [tools](#pluginpracticesessionkinddefinition-tools)
+- [tools.practice](#pluginpracticesessionkinddefinition-toolspractice)
+
+### PluginPracticeSessionKindDefinition shape
+
+```ts
+shape: "practice";
+```
+
+### PluginPracticeSessionKindDefinition prompts
+
+This kind's job and method for the practice phase.
+
+```ts
+prompts: {
+    practice: PluginSessionKindPrompt;
+};
+```
+
+### PluginPracticeSessionKindDefinition prompts.practice
+
+```ts
+practice: PluginSessionKindPrompt;
+```
+
+### PluginPracticeSessionKindDefinition tools
+
+```ts
+tools?: {
+    practice?: PluginSessionKindToolDelta;
+};
+```
+
+### PluginPracticeSessionKindDefinition tools.practice
+
+```ts
+practice?: PluginSessionKindToolDelta;
+```
+
 ## PluginPromptPart
 
 Public SDK type, exported as `PluginPromptPart`. Import with `import type`; the SDK has no runtime exports.
@@ -2059,6 +2278,7 @@ export interface PluginRecordKindDefinition {
     id: string;
     label: string;
     chunkTokens?: number;
+    composer?: boolean;
     extract(batch: PluginRecordBatch): void | Promise<void>;
     purge?(chatId: string, signal: AbortSignal): void | Promise<void>;
 }
@@ -2071,6 +2291,7 @@ export interface PluginRecordKindDefinition {
 - [id](#pluginrecordkinddefinition-id)
 - [label](#pluginrecordkinddefinition-label)
 - [chunkTokens](#pluginrecordkinddefinition-chunktokens)
+- [composer](#pluginrecordkinddefinition-composer)
 - [extract](#pluginrecordkinddefinition-extract)
 - [purge](#pluginrecordkinddefinition-purge)
 
@@ -2094,6 +2315,14 @@ Uncovered raw-transcript tokens that start extraction; default 4096, minimum 500
 
 ```ts
 chunkTokens?: number;
+```
+
+### PluginRecordKindDefinition composer
+
+False hides home's new-session composer on this record's page. Default true.
+
+```ts
+composer?: boolean;
 ```
 
 ### PluginRecordKindDefinition extract
@@ -2143,6 +2372,7 @@ Host-derived summary of a registered record kind.
 export interface PluginRecordKindSummary extends PluginKindSummary {
     chunkTokens: number;
     purge: boolean;
+    composer?: false;
 }
 ```
 
@@ -2152,6 +2382,7 @@ export interface PluginRecordKindSummary extends PluginKindSummary {
 
 - [chunkTokens](#pluginrecordkindsummary-chunktokens)
 - [purge](#pluginrecordkindsummary-purge)
+- [composer](#pluginrecordkindsummary-composer)
 
 ### PluginRecordKindSummary chunkTokens
 
@@ -2166,6 +2397,50 @@ Whether the record can remove one session's traces (offered on deletion).
 ```ts
 purge: boolean;
 ```
+
+### PluginRecordKindSummary composer
+
+False when home draws no new-session composer on this record's page. Absent means it is drawn.
+
+```ts
+composer?: false;
+```
+
+## PluginRecords
+
+Public SDK type, exported as `PluginRecords`. Import with `import type`; the SDK has no runtime exports.
+
+Host calls on the plugin's own record kinds.
+
+```ts
+export interface PluginRecords {
+    extractNow(chatId: string): Promise<PluginExtractNowResult>;
+}
+```
+
+**Related types:** [PluginExtractNowResult](plugins.md#pluginextractnowresult).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [extractNow](#pluginrecords-extractnow)
+
+### PluginRecords extractNow
+
+Extract everything uncovered in one chat into this plugin's record now, below
+the record's chunkTokens too. Runs through the same queue, batching, coverage
+and at-least-once delivery as the turn trigger, and resolves when the run ends.
+Never await it from inside extract or purge (it refuses: `re-entry`).
+Invalid chat ids throw.
+
+```ts
+extractNow(chatId: string): Promise<PluginExtractNowResult>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `chatId` | `string` |
+
+**Returns:** `Promise<PluginExtractNowResult>`.
 
 ## PluginRecordView
 
@@ -2211,46 +2486,244 @@ mount(container: HTMLElement, signal: AbortSignal): void | PluginCleanup | Promi
 
 **Returns:** `void \| PluginCleanup \| Promise<void \| PluginCleanup>`.
 
+## PluginSelection
+
+Public SDK type, exported as `PluginSelection`. Import with `import type`; the SDK has no runtime exports.
+
+Frozen copy of the learner's selected tutor text. Never contains page nodes.
+
+```ts
+export interface PluginSelection {
+    readonly text: string;
+    readonly source: Readonly<PluginSelectionSource>;
+    readonly selector: Readonly<{
+        start: number;
+        end: number;
+        prefix: string;
+        suffix: string;
+    }>;
+    readonly sessionId: string;
+    readonly kind: "teaching" | "practice";
+}
+```
+
+**Related types:** [PluginSelectionSource](plugins.md#pluginselectionsource).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [text](#pluginselection-text)
+- [source](#pluginselection-source)
+- [selector](#pluginselection-selector)
+- [sessionId](#pluginselection-sessionid)
+- [kind](#pluginselection-kind)
+
+### PluginSelection text
+
+```ts
+readonly text: string;
+```
+
+### PluginSelection source
+
+```ts
+readonly source: Readonly<PluginSelectionSource>;
+```
+
+### PluginSelection selector
+
+```ts
+readonly selector: Readonly<{
+    start: number;
+    end: number;
+    prefix: string;
+    suffix: string;
+}>;
+```
+
+### PluginSelection sessionId
+
+```ts
+readonly sessionId: string;
+```
+
+### PluginSelection kind
+
+```ts
+readonly kind: "teaching" | "practice";
+```
+
+## PluginSelectionAction
+
+Public SDK type, exported as `PluginSelectionAction`. Import with `import type`; the SDK has no runtime exports.
+
+One plugin button on the selection toolbar over selected tutor text.
+
+```ts
+export interface PluginSelectionAction {
+    id: string;
+    label: string;
+    ariaLabel?: string;
+    icon?: string;
+    visible?: (selection: PluginSelection) => boolean;
+    disabledLabel?: (selection: PluginSelection) => string | null;
+    run(selection: PluginSelection): void | boolean | Promise<void>;
+}
+```
+
+**Related types:** [PluginSelection](plugins.md#pluginselection).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#pluginselectionaction-id)
+- [label](#pluginselectionaction-label)
+- [ariaLabel](#pluginselectionaction-arialabel)
+- [icon](#pluginselectionaction-icon)
+- [visible](#pluginselectionaction-visible)
+- [disabledLabel](#pluginselectionaction-disabledlabel)
+- [run](#pluginselectionaction-run)
+
+### PluginSelectionAction id
+
+```ts
+id: string;
+```
+
+### PluginSelectionAction label
+
+```ts
+label: string;
+```
+
+### PluginSelectionAction ariaLabel
+
+Defaults to `label`.
+
+```ts
+ariaLabel?: string;
+```
+
+### PluginSelectionAction icon
+
+Trusted plugin SVG markup, like PluginAction.icon. Falls back to the puzzle icon.
+
+```ts
+icon?: string;
+```
+
+### PluginSelectionAction visible
+
+Sync. Default: always shown. A throw hides the button.
+
+```ts
+visible?: (selection: PluginSelection) => boolean;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `selection` | `PluginSelection` |
+
+**Returns:** `boolean`.
+
+### PluginSelectionAction disabledLabel
+
+Sync. A non-null string replaces the label and disables the button
+(e.g. "Shorten selection"). A throw hides the button.
+
+```ts
+disabledLabel?: (selection: PluginSelection) => string | null;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `selection` | `PluginSelection` |
+
+**Returns:** `string \| null`.
+
+### PluginSelectionAction run
+
+Returning exactly `false` synchronously keeps the toolbar open (not handled).
+Anything else, including a promise, closes it at once. Throws and
+rejections are reported like action errors.
+
+```ts
+run(selection: PluginSelection): void | boolean | Promise<void>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `selection` | `PluginSelection` |
+
+**Returns:** `void \| boolean \| Promise<void>`.
+
+## PluginSelectionSource
+
+Public SDK type, exported as `PluginSelectionSource`. Import with `import type`; the SDK has no runtime exports.
+
+Where a selection came from. Only tutor messages today; more kinds may be added.
+
+```ts
+export type PluginSelectionSource = {
+    kind: "message";
+    messageId: string;
+};
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [kind](#pluginselectionsource-kind)
+- [messageId](#pluginselectionsource-messageid)
+
+### PluginSelectionSource kind
+
+```ts
+kind: "message";
+```
+
+### PluginSelectionSource messageId
+
+```ts
+messageId: string;
+```
+
 ## PluginSessionKindDefinition
 
 Public SDK type, exported as `PluginSessionKindDefinition`. Import with `import type`; the SDK has no runtime exports.
 
-A teaching-shaped session kind (prober → probe_done → teacher). Other
-plugins' matching instruction contributions still apply additively.
+Other plugins' matching instruction contributions still apply additively.
 
 ```ts
-export interface PluginSessionKindDefinition {
+export type PluginSessionKindDefinition = PluginTeachingSessionKindDefinition | PluginPracticeSessionKindDefinition;
+```
+
+**Related types:** [PluginPracticeSessionKindDefinition](plugins.md#pluginpracticesessionkinddefinition), [PluginTeachingSessionKindDefinition](plugins.md#pluginteachingsessionkinddefinition).
+
+## PluginSessionKindDefinitionBase
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+```ts
+interface PluginSessionKindDefinitionBase {
     id: string;
     label: string;
     record: string;
-    prompts: {
-        prober: PluginSessionKindPrompt;
-        teacher: PluginSessionKindPrompt;
-    };
-    tools?: {
-        prober?: PluginSessionKindToolDelta;
-        teacher?: PluginSessionKindToolDelta;
-    };
     icon?: string;
+    group?: PluginSessionKindGroup;
+    badge?: string;
 }
 ```
 
-**Related types:** [PluginSessionKindPrompt](plugins.md#pluginsessionkindprompt), [PluginSessionKindToolDelta](plugins.md#pluginsessionkindtooldelta).
+**Related types:** [PluginSessionKindGroup](plugins.md#pluginsessionkindgroup).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
-- [id](#pluginsessionkinddefinition-id)
-- [label](#pluginsessionkinddefinition-label)
-- [record](#pluginsessionkinddefinition-record)
-- [prompts](#pluginsessionkinddefinition-prompts)
-- [prompts.prober](#pluginsessionkinddefinition-promptsprober)
-- [prompts.teacher](#pluginsessionkinddefinition-promptsteacher)
-- [tools](#pluginsessionkinddefinition-tools)
-- [tools.prober](#pluginsessionkinddefinition-toolsprober)
-- [tools.teacher](#pluginsessionkinddefinition-toolsteacher)
-- [icon](#pluginsessionkinddefinition-icon)
+- [id](#pluginsessionkinddefinitionbase-id)
+- [label](#pluginsessionkinddefinitionbase-label)
+- [record](#pluginsessionkinddefinitionbase-record)
+- [icon](#pluginsessionkinddefinitionbase-icon)
+- [group](#pluginsessionkinddefinitionbase-group)
+- [badge](#pluginsessionkinddefinitionbase-badge)
 
-### PluginSessionKindDefinition id
+### PluginSessionKindDefinitionBase id
 
 Local id (lowercase words joined by hyphens); the full id is "<pluginId>:<id>".
 
@@ -2258,13 +2731,13 @@ Local id (lowercase words joined by hyphens); the full id is "<pluginId>:<id>".
 id: string;
 ```
 
-### PluginSessionKindDefinition label
+### PluginSessionKindDefinitionBase label
 
 ```ts
 label: string;
 ```
 
-### PluginSessionKindDefinition record
+### PluginSessionKindDefinitionBase record
 
 The record this kind extracts into: "graph" or any plugin's full record kind id.
 
@@ -2272,56 +2745,88 @@ The record this kind extracts into: "graph" or any plugin's full record kind id.
 record: string;
 ```
 
-### PluginSessionKindDefinition prompts
-
-This kind's job and method for each phase.
-
-```ts
-prompts: {
-    prober: PluginSessionKindPrompt;
-    teacher: PluginSessionKindPrompt;
-};
-```
-
-### PluginSessionKindDefinition prompts.prober
-
-```ts
-prober: PluginSessionKindPrompt;
-```
-
-### PluginSessionKindDefinition prompts.teacher
-
-```ts
-teacher: PluginSessionKindPrompt;
-```
-
-### PluginSessionKindDefinition tools
-
-```ts
-tools?: {
-    prober?: PluginSessionKindToolDelta;
-    teacher?: PluginSessionKindToolDelta;
-};
-```
-
-### PluginSessionKindDefinition tools.prober
-
-```ts
-prober?: PluginSessionKindToolDelta;
-```
-
-### PluginSessionKindDefinition tools.teacher
-
-```ts
-teacher?: PluginSessionKindToolDelta;
-```
-
-### PluginSessionKindDefinition icon
+### PluginSessionKindDefinitionBase icon
 
 Trusted SVG markup for the host's doors, mode switch and session rows.
 
 ```ts
 icon?: string;
+```
+
+### PluginSessionKindDefinitionBase group
+
+Draws this kind inside a collapsible sidebar group; see PluginSessionKindGroup.
+
+```ts
+group?: PluginSessionKindGroup;
+```
+
+### PluginSessionKindDefinitionBase badge
+
+A short tag (at most 4 characters, e.g. "ZH") the session list shows on this
+kind's sessions in place of the kind's icon.
+
+```ts
+badge?: string;
+```
+
+## PluginSessionKindGroup
+
+Public SDK type, exported as `PluginSessionKindGroup`. Import with `import type`; the SDK has no runtime exports.
+
+Where a session kind sits in the sidebar's collapsible group. Kinds of one
+plugin with the same `id` form one group, drawn once its kinds span two or
+more rows; with a single row its kinds stay plain doors. Kinds with the same
+`row` share a row; kinds with the same `row` and `action` are variants of
+that action. The group also replaces its kinds' filter tabs with one tab.
+
+```ts
+export interface PluginSessionKindGroup {
+    id: string;
+    label: string;
+    row: string;
+    action: string;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#pluginsessionkindgroup-id)
+- [label](#pluginsessionkindgroup-label)
+- [row](#pluginsessionkindgroup-row)
+- [action](#pluginsessionkindgroup-action)
+
+### PluginSessionKindGroup id
+
+Local id (lowercase words joined by hyphens), unique within the plugin.
+
+```ts
+id: string;
+```
+
+### PluginSessionKindGroup label
+
+The group's name on its door and filter tab (the first kind's label wins).
+
+```ts
+label: string;
+```
+
+### PluginSessionKindGroup row
+
+The row this kind sits on, e.g. a language name.
+
+```ts
+row: string;
+```
+
+### PluginSessionKindGroup action
+
+The row action this kind starts, e.g. "Lesson". While the group is not drawn,
+it also names the kind's filter tab when the kind's label repeats the row.
+
+```ts
+action: string;
 ```
 
 ## PluginSessionKindPrompt
@@ -2349,16 +2854,22 @@ Host-derived summary of a registered session kind.
 ```ts
 export interface PluginSessionKindSummary extends PluginKindSummary {
     record: string;
+    shape?: PluginSessionShape;
     icon?: string;
+    group?: PluginSessionKindGroup;
+    badge?: string;
 }
 ```
 
-**Related types:** [PluginKindSummary](plugins.md#pluginkindsummary).
+**Related types:** [PluginKindSummary](plugins.md#pluginkindsummary), [PluginSessionKindGroup](plugins.md#pluginsessionkindgroup), [PluginSessionShape](plugins.md#pluginsessionshape).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [record](#pluginsessionkindsummary-record)
+- [shape](#pluginsessionkindsummary-shape)
 - [icon](#pluginsessionkindsummary-icon)
+- [group](#pluginsessionkindsummary-group)
+- [badge](#pluginsessionkindsummary-badge)
 
 ### PluginSessionKindSummary record
 
@@ -2368,12 +2879,36 @@ The record it extracts into: "graph" or a full record kind id.
 record: string;
 ```
 
+### PluginSessionKindSummary shape
+
+The lifecycle it runs. The host always sets it; read an absent value as "teaching".
+
+```ts
+shape?: PluginSessionShape;
+```
+
 ### PluginSessionKindSummary icon
 
 Trusted SVG markup, when the definition supplies one.
 
 ```ts
 icon?: string;
+```
+
+### PluginSessionKindSummary group
+
+The sidebar group the kind sits in, when the definition supplies one.
+
+```ts
+group?: PluginSessionKindGroup;
+```
+
+### PluginSessionKindSummary badge
+
+The short tag on this kind's sessions in the session list, when supplied.
+
+```ts
+badge?: string;
 ```
 
 ## PluginSessionKindToolDelta
@@ -2388,6 +2923,17 @@ Per-phase native tool delta, in the shape of the user's tool toggles:
 export type PluginSessionKindToolDelta = Record<string, boolean>;
 ```
 
+## PluginSessionShape
+
+Public SDK type, exported as `PluginSessionShape`. Import with `import type`; the SDK has no runtime exports.
+
+The lifecycle a session kind runs: "teaching" (prober → probe_done → teacher)
+or "practice" (the practice agent from the first turn: problem + conclude).
+
+```ts
+export type PluginSessionShape = "teaching" | "practice";
+```
+
 ## PluginSettingsRegistration
 
 Public SDK type, exported as `PluginSettingsRegistration`. Import with `import type`; the SDK has no runtime exports.
@@ -2397,6 +2943,89 @@ export type PluginSettingsRegistration = PluginView["mount"] | import("./plugin-
 ```
 
 **Related types:** [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginView](plugins.md#pluginview).
+
+## PluginTeachingSessionKindDefinition
+
+Public SDK type, exported as `PluginTeachingSessionKindDefinition`. Import with `import type`; the SDK has no runtime exports.
+
+A teaching-shaped session kind (prober → probe_done → teacher); the default
+when `shape` is absent.
+
+```ts
+export interface PluginTeachingSessionKindDefinition extends PluginSessionKindDefinitionBase {
+    shape?: "teaching";
+    prompts: {
+        prober: PluginSessionKindPrompt;
+        teacher: PluginSessionKindPrompt;
+    };
+    tools?: {
+        prober?: PluginSessionKindToolDelta;
+        teacher?: PluginSessionKindToolDelta;
+    };
+}
+```
+
+**Related types:** [PluginSessionKindDefinitionBase](plugins.md#pluginsessionkinddefinitionbase), [PluginSessionKindPrompt](plugins.md#pluginsessionkindprompt), [PluginSessionKindToolDelta](plugins.md#pluginsessionkindtooldelta).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [shape](#pluginteachingsessionkinddefinition-shape)
+- [prompts](#pluginteachingsessionkinddefinition-prompts)
+- [prompts.prober](#pluginteachingsessionkinddefinition-promptsprober)
+- [prompts.teacher](#pluginteachingsessionkinddefinition-promptsteacher)
+- [tools](#pluginteachingsessionkinddefinition-tools)
+- [tools.prober](#pluginteachingsessionkinddefinition-toolsprober)
+- [tools.teacher](#pluginteachingsessionkinddefinition-toolsteacher)
+
+### PluginTeachingSessionKindDefinition shape
+
+```ts
+shape?: "teaching";
+```
+
+### PluginTeachingSessionKindDefinition prompts
+
+This kind's job and method for each phase.
+
+```ts
+prompts: {
+    prober: PluginSessionKindPrompt;
+    teacher: PluginSessionKindPrompt;
+};
+```
+
+### PluginTeachingSessionKindDefinition prompts.prober
+
+```ts
+prober: PluginSessionKindPrompt;
+```
+
+### PluginTeachingSessionKindDefinition prompts.teacher
+
+```ts
+teacher: PluginSessionKindPrompt;
+```
+
+### PluginTeachingSessionKindDefinition tools
+
+```ts
+tools?: {
+    prober?: PluginSessionKindToolDelta;
+    teacher?: PluginSessionKindToolDelta;
+};
+```
+
+### PluginTeachingSessionKindDefinition tools.prober
+
+```ts
+prober?: PluginSessionKindToolDelta;
+```
+
+### PluginTeachingSessionKindDefinition tools.teacher
+
+```ts
+teacher?: PluginSessionKindToolDelta;
+```
 
 ## PluginToolContext
 
@@ -2437,6 +3066,141 @@ The running session's exact kind: "teach", "practice" or a plugin kind id.
 ```ts
 readonly sessionKindId: ChatKind;
 ```
+
+## PluginToolField
+
+Public SDK type, exported as `PluginToolField`. Import with `import type`; the SDK has no runtime exports.
+
+One extra argument on the host's question and problem tools. Always required.
+
+```ts
+export interface PluginToolField<T extends TSchema = TSchema> {
+    name: string;
+    replace?: boolean;
+    schema: T;
+    validate?(value: Static<T>, context: PluginToolFieldContext): string[] | Promise<string[]>;
+}
+```
+
+**Related types:** [PluginToolFieldContext](plugins.md#plugintoolfieldcontext).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [name](#plugintoolfield-name)
+- [replace](#plugintoolfield-replace)
+- [schema](#plugintoolfield-schema)
+- [validate](#plugintoolfield-validate)
+
+### PluginToolField name
+
+Argument name: a lowercase letter, then up to 31 letters, digits or underscores.
+
+```ts
+name: string;
+```
+
+### PluginToolField replace
+
+Set to true to take the place of a host argument with the same name on the tools
+that have one (today: `target` on `problem`). The host then never sees the value:
+its own handling and checks for that argument are skipped, as if it was left out.
+Without this flag, a name the tool already has omits this plugin's contribution.
+
+```ts
+replace?: boolean;
+```
+
+### PluginToolField schema
+
+Schema of the value, with a nonempty description. The description is what the
+model reads. Do not wrap it in Type.Optional: the field is always required.
+
+```ts
+schema: T;
+```
+
+### PluginToolField validate
+
+Runs when the model calls the tool, before the host poses anything.
+Return the problems to refuse the call; the model sees them and can call again
+in the same turn. Return an empty list to accept. If it throws, the call goes
+ahead and the plugin gets a warning.
+
+```ts
+validate?(value: Static<T>, context: PluginToolFieldContext): string[] | Promise<string[]>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `value` | `Static<T>` |
+| `context` | `PluginToolFieldContext` |
+
+**Returns:** `string[] \| Promise<string[]>`.
+
+## PluginToolFieldContext
+
+Public SDK type, exported as `PluginToolFieldContext`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginToolFieldContext extends PluginToolContext {
+    readonly tool: PluginFieldToolName;
+}
+```
+
+**Related types:** [PluginFieldToolName](plugins.md#pluginfieldtoolname), [PluginToolContext](plugins.md#plugintoolcontext).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [tool](#plugintoolfieldcontext-tool)
+
+### PluginToolFieldContext tool
+
+The host tool being called.
+
+```ts
+readonly tool: PluginFieldToolName;
+```
+
+## PluginToolFields
+
+Public SDK type, exported as `PluginToolFields`. Import with `import type`; the SDK has no runtime exports.
+
+Adds a field to quiz, probe, explain, recall and problem, for the chats the plugin picks.
+
+```ts
+export interface PluginToolFields {
+    agents: PluginAgentKind[];
+    create(context: PluginToolContext): PluginToolField | null | undefined;
+}
+```
+
+**Related types:** [PluginAgentKind](plugins.md#pluginagentkind), [PluginToolContext](plugins.md#plugintoolcontext), [PluginToolField](plugins.md#plugintoolfield).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [agents](#plugintoolfields-agents)
+- [create](#plugintoolfields-create)
+
+### PluginToolFields agents
+
+```ts
+agents: PluginAgentKind[];
+```
+
+### PluginToolFields create
+
+Called once per turn with the frozen chat and agent. Return nothing for a chat
+the plugin doesn't care about: that chat's tools stay exactly as the host built them.
+
+```ts
+create(context: PluginToolContext): PluginToolField | null | undefined;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `context` | `PluginToolContext` |
+
+**Returns:** `PluginToolField \| null \| undefined`.
 
 ## PluginToolRenderer
 

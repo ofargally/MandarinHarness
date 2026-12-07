@@ -35,7 +35,7 @@ const { PUT: putSettingsSection } = await import("../app/api/settings/[section]/
 const { POST: extractRoute } = await import("../app/api/graph/coverage/extract/route.ts");
 const { DELETE: deleteChatRoute } = await import("../app/api/chats/[id]/route.ts");
 const { PluginFrontendManager } = await import("../components/plugin-manager.ts");
-const { kindCatalog, kindsForRecord, recordOfKind, sessionFilters, matchesSessionFilter } = await import("../components/session-kind-catalog.ts");
+const { kindCatalog, kindsForRecord, recordOfKind, sessionFilters, matchesSessionFilter, graphPicksFor, sessionKindOf, showsComposer } = await import("../components/session-kind-catalog.ts");
 
 const host = await getPluginHost();
 await host.setEnabled(PLUGIN, true);
@@ -75,6 +75,19 @@ describe("C1 — summaries carry what the chrome needs; record views are owner-s
 		assert.deepEqual(info.recordKinds, [{ id: NOTEBOOK, label: "Fixture notebook", chunkTokens: 500, purge: true }]);
 	});
 
+	it("accepts an optional boolean composer, on by default, and lists composer: false only when it is off", async () => {
+		assert.throws(() => preparePluginRecordKind(PLUGIN, { id: "ok", label: "x", extract() {}, composer: "no" as never }), /composer/);
+		assert.equal(preparePluginRecordKind(PLUGIN, { id: "ok", label: "x", extract() {} }).composer, true, "absent is on");
+		assert.equal(preparePluginRecordKind(PLUGIN, { id: "ok", label: "x", extract() {}, composer: true }).composer, true);
+		assert.equal(preparePluginRecordKind(PLUGIN, { id: "ok", label: "x", extract() {}, composer: false }).composer, false);
+		const off = (await context()).registerRecordKind({ id: "quiet", label: "Quiet record", chunkTokens: 500, extract() {}, composer: false });
+		try {
+			const listed = host.list().find((plugin) => plugin.id === PLUGIN)!.recordKinds!;
+			assert.deepEqual(listed.find((kind) => kind.id === `${PLUGIN}:quiet`), { id: `${PLUGIN}:quiet`, label: "Quiet record", chunkTokens: 500, purge: false, composer: false });
+			assert.equal("composer" in listed.find((kind) => kind.id === NOTEBOOK)!, false, "a record with the default lists no composer field");
+		} finally { off(); }
+	});
+
 	it("registerRecordView namespaces under the registering plugin, rejects bad or duplicate ids, and expires with activation", async () => {
 		const info = (id: string): PluginInfo => ({ id, origin: "community", enabled: true, status: "active", revision: "1", manifest: { apiVersion: 1, id, name: id, version: "1.0.0", minAppVersion: "0.4.1", main: "index.js" } });
 		const contexts: PluginFrontendContext[] = [];
@@ -105,6 +118,20 @@ describe("C2/C3 — the client catalog", () => {
 	};
 	const catalog = kindCatalog(snapshot);
 
+	it("home draws the new-session composer on the graph and on records that keep it, never on a record with composer: false", () => {
+		const quiet = kindCatalog({
+			plugins: [plugin("lang", { sessionKinds: [{ id: "lang:lesson", label: "Lesson", record: "lang:vocab" }, { id: "lang:note", label: "Note", record: "lang:notes" }],
+				recordKinds: [{ id: "lang:vocab", label: "Vocabulary", chunkTokens: 800, purge: true, composer: false }, { id: "lang:notes", label: "Notes", chunkTokens: 800, purge: false }] })],
+			recordViews: [{ pluginId: "lang", recordKindId: "lang:vocab", mount() {} }, { pluginId: "lang", recordKindId: "lang:notes", mount() {} }],
+		});
+		const shown = (id: string) => showsComposer(quiet.homeRecords.find((record) => record.id === id)!, kindsForRecord(quiet, id));
+		assert.equal(shown("graph"), true, "the graph keeps it");
+		assert.equal(shown("lang:notes"), true, "a record without the setting keeps it");
+		assert.equal(shown("lang:vocab"), false, "composer: false hides it, although the record has a kind");
+		assert.equal(showsComposer(catalog.homeRecords.find((record) => record.id === "lang:vocab")!, kindsForRecord(catalog, "lang:vocab")), true);
+		assert.equal(showsComposer({ id: "lang:empty", label: "Empty", pluginId: "lang", mount() {} }, []), false, "no kind, no composer, as before");
+	});
+
 	it("home shows the graph plus plugin records that have a view; graph alone means no switcher", () => {
 		assert.deepEqual(catalog.homeRecords.map((record) => record.id), ["graph", "lang:vocab"]);
 		assert.deepEqual(kindCatalog({ plugins: [], recordViews: [] }).homeRecords.map((record) => record.id), ["graph"]);
@@ -125,6 +152,33 @@ describe("C2/C3 — the client catalog", () => {
 		assert.equal(matchesSessionFilter(undefined, "teach"), true);
 		assert.equal(matchesSessionFilter("off:x", "all"), true);
 		assert.equal(matchesSessionFilter("off:x", "teach"), false);
+	});
+});
+
+describe("the client reads each kind's shape", () => {
+	const plugin = (id: string, extra: Partial<PluginInfo>) => ({ info: { id, origin: "community" as const, enabled: true, status: "active" as const, revision: "1", manifest: { apiVersion: 1 as const, id, name: `${id} name`, version: "1.0.0", minAppVersion: "0.4.1" }, ...extra } }) as never;
+	const catalog = kindCatalog({ plugins: [plugin("lang", { sessionKinds: [
+		{ id: "lang:lesson", label: "Lesson", record: "lang:vocab", shape: "teaching" },
+		{ id: "lang:drill", label: "Drill", record: "lang:vocab", shape: "practice" },
+		{ id: "lang:graph-drill", label: "Graph drill", record: "graph", shape: "practice" },
+		{ id: "lang:older", label: "Older", record: "graph" },
+	], recordKinds: [{ id: "lang:vocab", label: "Vocabulary", chunkTokens: 800, purge: true }] })], recordViews: [] });
+
+	it("the mode switch carries each kind's shape", () => {
+		assert.deepEqual(kindsForRecord(catalog, "graph").map(({ id, shape }) => ({ id, shape })), [
+			{ id: "teach", shape: "teaching" }, { id: "practice", shape: "practice" }, { id: "lang:graph-drill", shape: "practice" }, { id: "lang:older", shape: "teaching" },
+		]);
+		assert.deepEqual(kindsForRecord(catalog, "lang:vocab").map(({ id, shape }) => ({ id, shape })), [{ id: "lang:lesson", shape: "teaching" }, { id: "lang:drill", shape: "practice" }]);
+	});
+
+	it("graph picks are offered for native practice and practice-shaped kinds that record to the graph only", () => {
+		const picks = (kind: Parameters<typeof sessionKindOf>[1]) => graphPicksFor(kind, sessionKindOf(catalog, kind));
+		assert.equal(picks("practice"), true, "native unchanged");
+		assert.equal(picks("teach"), false);
+		assert.equal(picks("lang:graph-drill"), true);
+		assert.equal(picks("lang:drill"), false, "a plugin record: no graph picks");
+		assert.equal(picks("lang:older"), false);
+		assert.equal(picks("lang:gone"), false);
 	});
 });
 
@@ -277,5 +331,84 @@ describe("C4 — purge on deletion (owner q52)", () => {
 		const res = await deleteChatSession(graphChat.id, "purge");
 		assert.equal(res.ok, true);
 		assert.equal((await control()).purged.length, before, "graph records never reach a plugin purge");
+	});
+});
+
+describe("ctx.records.extractNow(chatId)", () => {
+	/** A chat well under the notebook's 500-token budget. */
+	function smallChat(title: string, kind = LESSON) {
+		const chat = chatStore.createChat(title, kind as `${string}:${string}`);
+		chatStore.saveMessages(chat.id, [user(`${chat.id}-u1`, "hi"), assistant(`${chat.id}-a1`, "hello")]);
+		return chatStore.getChat(chat.id)!;
+	}
+	/** Fail instead of hanging if a call would deadlock. */
+	const within = <T,>(promise: Promise<T>, ms = 2000) => Promise.race([promise, new Promise<never>((_, reject) => setTimeout(() => reject(Error("timed out: deadlock")), ms))]);
+
+	it("extracts a below-threshold chat into the plugin's own record, then reports nothing left", async () => {
+		const chat = smallChat("Extract now");
+		const target = await resolveChatRecord(chat.kind);
+		if (target.status !== "plugin") throw Error("expected plugin record");
+		assert.deepEqual(await runRecordExtraction({ chatStore }, chat.id, target, "trigger"), { status: "below-threshold" }, "the turn trigger would wait");
+		const ctx = await context();
+		assert.deepEqual(await ctx.records.extractNow(chat.id), { status: "done", batches: 1 });
+		assert.ok((await notebook()).some((row) => row.chatId === chat.id));
+		assert.deepEqual(await ctx.records.extractNow(chat.id), { status: "nothing" });
+		assert.deepEqual(await ctx.records.extractNow("chat_absent"), { status: "missing" });
+		await assert.rejects(async () => ctx.records.extractNow("../escape"), /chat id/);
+	});
+
+	it("refuses a chat whose record is not the plugin's own", async () => {
+		const ctx = await context();
+		assert.deepEqual(await ctx.records.extractNow(smallChat("Graph lesson", GRAPH_LESSON).id), { status: "refused", reason: "not-own-record" });
+		const native = chatStore.createChat("Native teach");
+		assert.deepEqual(await ctx.records.extractNow(native.id), { status: "refused", reason: "not-own-record" });
+		assert.ok(!(await notebook()).some((row) => row.chatId === native.id));
+	});
+
+	it("respects the host's extraction switch for the record", async () => {
+		const chat = smallChat("Switch off");
+		assert.equal((await putRecords({ [NOTEBOOK]: { extraction: false } })).status, 200);
+		try {
+			assert.deepEqual(await (await context()).records.extractNow(chat.id), { status: "refused", reason: "extraction-off" });
+			assert.ok(!(await notebook()).some((row) => row.chatId === chat.id));
+		} finally { assert.equal((await putRecords({})).status, 200); }
+		assert.equal((await (await context()).records.extractNow(chat.id)).status, "done");
+	});
+
+	it("surfaces busy while the chat is already extracting", async () => {
+		const chat = smallChat("Busy");
+		const live = await control();
+		let release!: () => void, entered!: () => void;
+		const started = new Promise<void>((resolve) => { entered = resolve; });
+		live.gate = (batch) => batch.chatId === chat.id ? (entered(), new Promise<void>((resolve) => { release = resolve; })) : Promise.resolve();
+		try {
+			const ctx = await context();
+			const first = ctx.records.extractNow(chat.id);
+			await started;
+			assert.deepEqual(await ctx.records.extractNow(chat.id), { status: "busy" });
+			release();
+			assert.deepEqual(await first, { status: "done", batches: 1 });
+		} finally { live.gate = undefined; }
+	});
+
+	it("refuses re-entry from inside extract and purge instead of deadlocking on the record queue", async () => {
+		const ctx = await context();
+		const outer = smallChat("Outer"), other = smallChat("Other");
+		const live = await control();
+		let inner: unknown;
+		live.gate = async (batch) => { if (batch.chatId === outer.id) inner = await ctx.records.extractNow(other.id); };
+		try { assert.deepEqual(await within(ctx.records.extractNow(outer.id)), { status: "done", batches: 1 }); }
+		finally { live.gate = undefined; }
+		assert.deepEqual(inner, { status: "refused", reason: "re-entry" });
+		inner = undefined;
+		live.purgeGate = async () => { inner = await ctx.records.extractNow(other.id); };
+		try { assert.equal((await within(deleteChatSession(outer.id, "purge"))).ok, true); }
+		finally { live.purgeGate = undefined; }
+		assert.deepEqual(inner, { status: "refused", reason: "re-entry" });
+		let later: Promise<unknown> | undefined;
+		live.gate = async (batch) => { if (batch.chatId === other.id) later = new Promise((resolve) => setTimeout(() => resolve(ctx.records.extractNow(other.id)), 0)); };
+		try { assert.equal((await ctx.records.extractNow(other.id)).status, "done"); }
+		finally { live.gate = undefined; }
+		assert.deepEqual(await within(later!), { status: "nothing" }, "work scheduled from extract runs normally once extract has settled");
 	});
 });

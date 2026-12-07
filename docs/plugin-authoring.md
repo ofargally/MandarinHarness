@@ -81,10 +81,12 @@ a plugin.
 | Goal | API / reference |
 | --- | --- |
 | Own screen and controls | `registerView`, actions, `ctx.ui` below |
+| Act on selected tutor text | `registerSelectionAction` below |
 | Dedicated plugin settings | `registerSettings` below |
 | Inspect the current session, including unsent input | Session top-bar `context.view`; [view context](plugin-view-context.md) |
 | Add instructions or tools to existing agents | `registerInstructions`, `registerTools` below |
-| A new kind of teaching session, or a record sessions extract into | Backend `registerSessionKind`, `registerRecordKind`; frontend `registerRecordView` below |
+| Add a checked argument to the host question and problem tools | `registerToolFields`; [plugin fields](#plugin-fields-on-the-host-question-tools) below |
+| A new kind of teaching or practice session, or a record sessions extract into | Backend `registerSessionKind`, `registerRecordKind`; frontend `registerRecordView` below |
 | Custom teaching question and editor | `registerQuestionType` + `registerQuestionRenderer`; [question contract](plugin-question-contract.md) |
 | Custom practice problem and editor | `registerProblemType` + `registerProblemRenderer`; [problem contract](plugin-problem-contract.md) |
 | Transform learner input or attach images | `registerSubmissionInterceptor`; [session extensions](plugin-session-extension-contract.md) |
@@ -347,6 +349,44 @@ not transient disabled/busy/focus state. Nonoverlapping scopes may share a chord
 saved assignments conflict after scope changes or manual storage edits, affected
 bindings fail closed and Settings explains the conflict. Clickable actions still work.
 
+### Selection actions
+
+When the learner selects tutor text in a teaching or practice session, the selection
+toolbar shows **Cite** and **Ask**. A plugin can add its own buttons after them:
+
+```ts
+ctx.registerSelectionAction({
+  id: "look-up", label: "Look up",
+  ariaLabel: "Look up the selected words", // defaults to label
+  icon: "<svg viewBox=\"0 0 24 24\">…</svg>", // trusted SVG; defaults to a puzzle icon
+  disabledLabel: selection => (selection.text.length > 200 ? "Shorten selection" : null),
+  async run(selection) {
+    await ctx.call("look-up", { text: selection.text, sessionId: selection.sessionId });
+  },
+});
+```
+
+The toolbar shows only over the main session transcript, where Cite and Ask show. Plugin
+buttons follow Cite and Ask in plugin order, then each plugin's registration order, and
+the toolbar wraps onto more rows when they don't fit. Registration returns unregister;
+invalid or duplicate IDs throw.
+
+Each callback receives a frozen `PluginSelection`: the selected `text`, its `source`
+(`{ kind: "message", messageId }` today; more kinds may be added), the text `selector`
+(`start`, `end`, `prefix`, `suffix`), `sessionId` and `kind` (`"teaching"` or
+`"practice"`). It contains no page nodes.
+
+- `visible` and `disabledLabel` are optional and synchronous; the host calls them often
+  (on every selection change and render), so keep them cheap. A nonempty string from `disabledLabel` replaces the label and
+  disables the button. If either one throws, the button is hidden and the error is logged.
+- A click closes the toolbar at once, like Cite and Ask. Return exactly `false` from
+  `run` to keep it open. A returned promise closes it too, and `run` keeps going.
+- A throw or rejection from `run` becomes the plugin's error, shown on its settings and
+  view pages, not in the chat. Use `disabledLabel` for failures you can predict.
+- The host sets no length limit on the selected text. There are no keyboard shortcuts
+  for selection actions.
+- Set the manifest's `minAppVersion` to an app version that has this API.
+
 ### Controlled host UI
 
 All 15 `ctx.ui` methods take final `{ signal }` options and return a handle with
@@ -513,7 +553,10 @@ per-plugin process or forced termination of uncooperative code.
 Register JSON-compatible operations with `ctx.handle(name, handler)` and call them
 from the frontend with `await ctx.call(name, input)`. This routes only to that plugin,
 not arbitrary HTTP endpoints. Validate inputs, expose genuine errors, and use atomic
-writes for important plugin-owned state under `ctx.dataDirectory`.
+writes for important plugin-owned state under `ctx.dataDirectory`. Keep secrets such as
+API keys in `credentials.json` directly in `ctx.dataDirectory`: agent file tools refuse
+that file and its `.credentials.json-<uuid>.tmp` temp, while other plugin data stays
+readable to them.
 
 `ctx.learning` is read-only:
 
@@ -562,6 +605,35 @@ Producer identity is metadata, not a sandbox preventing cross-plugin tool presen
 Use safe text/trusted assets, never unsanitized model HTML. A renderer does not create
 pending learner input: use the dedicated question/problem APIs for that.
 
+### Plugin fields on the host question tools
+
+`registerToolFields({agents, create(context)})` adds one argument to the host tools that
+pose a question or a problem: `quiz` and `explain` for the teacher, `probe` and `recall`
+for the prober, `problem` for practice. It does not reach `ask_user_question` or
+question and problem types that plugins register.
+
+`create` runs once per turn with frozen `{chatId, agent, sessionKindId}`. Return nothing for a chat the
+plugin doesn't care about: its tools stay exactly as the host built them. Otherwise
+return `{name, schema, validate?, replace?}`:
+
+- `name`: a lowercase letter, then up to 31 letters, digits or underscores.
+- `schema`: the value's schema. It needs a nonempty `description`, which is what the
+  model reads. The field is always required, so don't wrap it in `Type.Optional`. It
+  leads the tool's argument order.
+- `validate(value, {chatId, agent, sessionKindId, tool})`: runs when the model calls the tool, before
+  the host poses anything. Return a list of problems to refuse the call. The model sees
+  them as an invalid-input result and can call again in the same turn. Return `[]` to
+  accept. If `validate` throws, the question is posed anyway and the package gets a
+  warning. The host's own checks run after yours, so a call wrong in both ways takes
+  two retries.
+- `replace: true`: take the place of a host argument with the same name (today only
+  `target` on `problem`). The host then never sees the value and skips its own handling
+  of that argument. Without `replace`, a name the tool already has is a collision.
+
+A collision, a name another package took this turn, or an invalid field omits the
+package's whole contribution for that turn, with a package warning, as for tools.
+The value is saved with the call in the chat record and sent to the browser.
+
 ## Session kinds and records
 
 A backend registers a **session kind** with `ctx.registerSessionKind(definition)` and a
@@ -571,11 +643,15 @@ the native kinds. Both calls return an idempotent unregister; invalid or duplica
 definitions throw. Active registrations appear on the plugin's `sessionKinds` /
 `recordKinds` summaries.
 
-A session kind is teaching-shaped: a prober phase that ends with `probe_done`, then a
-teacher phase. Set `prompts.prober` and `prompts.teacher` independently:
+A session kind has a `shape`. The default, `"teaching"`, runs a prober phase that ends
+with `probe_done`, then a teacher phase; set `prompts.prober` and `prompts.teacher`.
+`shape: "practice"` runs the practice agent from the first turn, like native Practice
+sessions; set `prompts.practice`. A prompt or tool delta for a phase the shape does not
+run fails registration. Each phase prompt takes one of two forms:
 
 - A **string** replaces the native phase fragments between the shared base prompt and
-  the shared appendix.
+  the shared appendix. Practice has no shared base: its string is followed by the
+  practice appendix only.
 - A **nonempty ordered list** defines the entire phase prompt. Each `{ text: "…" }`
   inserts plugin text; each `{ segment: "shared/15-accuracy.md" }` inserts that shipped
   host segment, honoring its enabled learner override. Use the same paths shown in the
@@ -586,11 +662,12 @@ Neither form makes plugin text user-overridable. Matching plugin instructions an
 model-specific delivery rules still apply separately. See the [Takeaway Notebook
 example](../examples/plugins/takeaway-notebook/README.md) for two short ordered recipes.
 
-`tools.prober` / `tools.teacher` are deltas in
+`tools.prober`, `tools.teacher` and `tools.practice` are deltas in
 the shape of the learner's tool toggles: `false` removes a native tool, absent keeps it,
-and the learner's own `false` still wins. `probe_done` and `plan_init` are always kept.
-Other plugins' instructions, tools and question types still apply additively unless
-they narrow themselves with `sessionKinds`. `record` names where the session extracts:
+and the learner's own `false` still wins. `probe_done`, `plan_init` and `conclude` are
+always kept. A practice kind can remove `problem` and pose only its own problem types.
+Other plugins' instructions, tools, question types and problem types still apply
+additively unless they narrow themselves with `sessionKinds`. `record` names where the session extracts:
 `"graph"` for the native graph, or any plugin's full record kind id. An optional `icon`
 (trusted SVG markup, like action icons) marks the kind in the app; without one the host
 shows its generic plugin icon.
@@ -598,6 +675,32 @@ shows its generic plugin icon.
 Every active session kind gets a door: a sidebar button after Teaching and Practice that
 opens a draft at `/chat/new?kind=<pluginId>:<localId>`, titled "New <label> session", and
 its own segment in the sidebar's session filter. Session rows show the kind's icon.
+
+Many kinds of one plugin can share one sidebar group. Give each kind a
+`group: { id, label, row, action }`:
+
+- `id` and `label` name the group. Kinds of one plugin with the same `id` form one group.
+- `row` names the kind's row, for example a language. Kinds with the same `row` share it.
+- `action` names the button on that row, for example "Lesson" or "Practice". The button
+  shows a plus, or a dumbbell for a practice-shaped kind.
+- Kinds with the same `row` and `action` are variants. While there are two or more, the
+  button shows one small number per variant: its place in plugin order.
+
+The sidebar draws the group as one door that folds open. It starts open and the browser
+remembers if the learner closes it. The filter then has one segment for the group
+instead of one per kind. A group whose kinds all share one row is not drawn: its kinds
+keep their own doors and filter segments. A kind can also set a `badge` of at most
+4 characters, for example "ZH". The session list shows it in place of the kind's icon.
+
+```ts
+ctx.registerSessionKind({ id: "zh-lesson", label: "Chinese lesson", record: "graph", badge: "ZH",
+  group: { id: "languages", label: "Languages", row: "Chinese", action: "Lesson" },
+  prompts: { prober: "…", teacher: "…" } });
+```
+
+A practice-shaped kind's sessions get the practice surface: the problem dock, the Next
+pause between problems and the Practice tag. Its draft offers graph node picks only when
+the kind records into `"graph"`.
 
 A record kind owns extraction and storage; the host owns chunking, triggering and
 coverage bookkeeping. After a turn, once a session's uncovered raw-transcript tokens
@@ -628,12 +731,32 @@ make `purge` idempotent: a refused deletion is retried with the same call. Witho
 choice is shown disabled. The session `DELETE` route takes `mode=preserve` or
 `mode=purge`.
 
+Deleting a folder applies the same rule to every session inside, all or nothing. Its
+traces box is offered only when every session's record can remove its traces (the graph,
+or a record that declares `purge`); one session whose record is unavailable or has no
+`purge` disables the box for the whole folder. The host calls `purge` once per session,
+under the record's lock, before it deletes anything. If one rejects, the folder and all
+its sessions are kept; sessions purged before it have already left your record, so a
+retry calls `purge` for them again.
+
 The host also owns the record's lifecycle controls. The plugin's settings page shows an
 "Extraction into <label>" switch per record kind (on by default; stored in the app's
 settings, not the plugin's): off means no post-turn trigger, no coverage ring and a
 refused manual extract (`409`, code `record-extraction-disabled`). The coverage ring in a
 session's top bar measures against the record's own `chunkTokens` and goes inert while the
 record's plugin is unavailable.
+
+A backend can ask for one chat to be extracted now with `ctx.records.extractNow(chatId)`,
+for example at the end of a session or after a quiet period. It extracts everything
+uncovered, even below `chunkTokens`, through the same queue, batching and coverage as
+the turn trigger, and resolves when the run ends. It works only for a chat that records
+into one of the calling plugin's own record kinds. Expected outcomes are results, not
+errors: `done` (with `batches`), `nothing` (all covered), `busy` (the chat is extracting
+now), `missing` (no such chat), `failed` or `aborted` (with `batches` and `error`), or
+`refused` with a `reason`: `not-own-record`, `extraction-off` (the learner's switch above
+is off), `unavailable`, or `re-entry`. Never await it from inside `extract` or `purge`:
+those hooks hold the record's queue, so the host refuses the call there. Work a hook
+schedules for later runs normally once the hook has returned. An invalid chat id throws.
 
 A frontend shows a record on the home screen with
 `ctx.registerRecordView({ recordKind, mount(container, signal) })`, where `recordKind` is
@@ -645,12 +768,17 @@ On the graph those are Teach, Practice and any kind with `record: "graph"`. A re
 without a view is still extracted into, just not offered on home. Node picks stay with
 the graph.
 
+A record kind can set `composer: false`. Home then draws no composer on that record's
+page. The graph and other records keep theirs. Leaving it out, or setting `true`, keeps
+the composer.
+
 When a session kind is unavailable (plugin disabled, missing or no longer registering
 it), its saved sessions open read-only: turns and side questions are refused with `409`
 and code `session-kind-unavailable`, naming the plugin; rename, export and delete stay
 available. When only the record kind is unavailable, sessions continue and extraction is
 skipped until it returns. Session action contexts, placements and submission targets
-carry `sessionKindId` alongside the shape `kind` (`"teaching"` for plugin kinds);
+carry `sessionKindId` alongside the shape `kind` (the kind's declared shape; an
+unavailable kind reads as `"teaching"`);
 top-bar placements can target exact kinds with `sessionKindIds`.
 
 ## Teaching questions, practice problems and learner submissions
