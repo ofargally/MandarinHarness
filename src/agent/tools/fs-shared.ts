@@ -89,7 +89,7 @@ const SUBSCRIPTION_FILES = ["chatgpt-credentials.json", "github-copilot-credenti
 // Match the actual writers in store/auth.ts and electron/{chatgpt,subscription-store}.cjs.
 const CREDENTIAL_TEMP = /^(?:\.auth\.json\.tmp-\d+|(?:chatgpt|github-copilot|xai)-credentials\.json\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp)$/i;
 const ATOMIC_TEMP_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-// Plugin secrets, matching the writer in plugins/listening/src/settings-store.ts:
+// Plugin secrets, matching the writer in plugins/language-learning/src/speech/settings-store.ts:
 // credentials.json and its ".credentials.json-<uuid>.tmp" in a plugin data folder.
 const PLUGIN_CREDENTIAL = /^(?:credentials\.json|\.credentials\.json-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp)$/i;
 
@@ -260,9 +260,15 @@ export function globToRegex(glob: string): RegExp {
 		const c = glob[i]!;
 		if (c === "*") {
 			if (glob[i + 1] === "*") {
-				re += "[\\s\\S]*";
 				i++;
-				if (glob[i + 1] === "/") i++; // '**/' also eats the slash
+				if (glob[i + 1] === "/") {
+					// Zero directories, or a prefix ending at a directory boundary.
+					// A bare .* would also match "mynotes" for "**/notes".
+					re += "(?:[\\s\\S]*/)?";
+					i++;
+				} else {
+					re += "[\\s\\S]*";
+				}
 			} else {
 				re += "[^/]*";
 			}

@@ -56,6 +56,7 @@ const { runningTurn, turnFailure } = await import("../src/server/turn-runs.ts");
 
 const host = await getPluginHost();
 disposeHost = () => host.dispose();
+await host.setCommunityEnabled(true);
 await host.setEnabled(PLUGIN, true);
 const notebookFile = path.join(install, "data", "takeaways.json");
 const notebook = async () => await host.call(PLUGIN, "list") as { chatId: string; title: string; entries: string[] }[];
@@ -144,9 +145,8 @@ test("real turns probe, plan, pose, accept a teach-back and search the extracted
 	const tool = (name: string, id: string, args: Parameters<typeof fauxToolCall>[1]) =>
 		fauxAssistantMessage(fauxToolCall(name, args, { id }), { stopReason: "toolUse" });
 
-	await turn({ type: "text", text: "Teach me why the sky is blue." }, false, 2,
-		tool("probe_done", "assessment", { assessment: { strands: [{ strand: "Scattering", assessment: "Prior understanding unknown." }] } }),
-		fauxAssistantMessage("Let's look at how air scatters light."));
+	await turn({ type: "text", text: "Teach me why the sky is blue." }, false, 1,
+		tool("probe_done", "assessment", { assessment: { strands: [{ strand: "Scattering", assessment: "Prior understanding unknown." }] } }));
 	assert.ok(hasProbeDone(chatRecord(chat.id).messages));
 
 	await turn({ type: "text", text: "Show me one example." }, true, 2,
