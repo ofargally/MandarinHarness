@@ -1,12 +1,13 @@
 /** Every database read and write. No model code here. */
 import { DatabaseSync } from "node:sqlite";
-import { HINGE_TAP_QUOTE, QUESTION_TYPES, SCHEMA, SCHEMA_VERSION } from "./schema.ts";
+import { HINGE_TAP_QUOTE, QUESTION_FORMS, QUESTION_TYPES, SCHEMA, SCHEMA_VERSION } from "./schema.ts";
 import { accentFree, displayForm, formKey, markFold, mixedScripts, romanized, spacedScript, trimEnds } from "../words/normalize.ts";
 import { DEFAULT_SETTINGS, cloneSettings, languagesError, parseSettings, type Settings } from "../sessions/settings.ts";
 import { languageError } from "../sessions/languages.ts";
 import type { Level } from "../ladder/weights.ts";
 import { applyRatings, type RatedObservation } from "../ladder/rating.ts";
 import type { Schedule, ScheduleState } from "../ladder/scheduler.ts";
+import { SPOKEN_FORMS, SPOKEN_TESTS, type SpokenForm } from "../ladder/spoken-forms.ts";
 
 export type Kind = "word" | "expression";
 
@@ -79,7 +80,20 @@ function spellingRefused(aliasKey: string, itemKey: string, language: string): b
   return markFold(aliasKey) === markFold(itemKey);
 }
 
-const UNTESTED = "NOT EXISTS (SELECT 1 FROM observation o WHERE o.item_id = i.id AND o.claim IS NULL)";
+/** An answer's question form that is not one of QUESTION_FORMS: the save is refused. */
+export const questionFormRefusal = (form: string): string => `Unknown question form "${form}".`;
+
+/** The ladders read a word's answers and, on the spoken track, each "I don't know" on a speaking question: a dont_know
+ * claim saved with a spoken form. Such a claim is read as an unaided miss at that form; it stays a claim everywhere else. */
+const LADDER_ROWS = `(o.claim IS NULL OR (o.claim = 'dont_know' AND o.question_form IN (${SPOKEN_FORMS.map(form => `'${form}'`).join(", ")})))`;
+const LADDER_COLUMNS = "o.id, o.item_id, o.modality, o.task, o.outcome, o.help, o.question_form, o.question_type, o.occurred_at, o.claim";
+/** A row of LADDER_ROWS as an answer: a spoken "I don't know" becomes an unaided wrong answer at its spoken form. */
+function ladderAnswer({ claim, ...row }: AttemptRow & { claim: string | null }): AttemptRow {
+  return claim === null ? row : { ...row, ...SPOKEN_TESTS[row.question_form as SpokenForm], outcome: "wrong", help: "none" };
+}
+
+/** The item `i` has no answer, a spoken "I don't know" counting as one (a miss, as LADDER_ROWS reads it). */
+const UNTESTED = `NOT EXISTS (SELECT 1 FROM observation o WHERE o.item_id = i.id AND ${LADDER_ROWS})`;
 /** The item `i` has no tested observation, and a claim that the learner does not know it or asked what
  * it means, a tap in a hinge reading included: it waits for an answer and is never due. */
 const WAITS_FOR_ANSWER = `(${UNTESTED}
@@ -378,9 +392,11 @@ export class Store {
     for (const o of observations) {
       const itemId = "item_id" in o ? o.item_id : refs.get(o.item_ref);
       if (itemId === undefined) throw new Error(`Unknown item reference ${(o as { item_ref: string }).item_ref}.`);
+      const questionForm = o.question_form ?? null;
+      if (questionForm !== null && !(QUESTION_FORMS as readonly string[]).includes(questionForm)) throw new Error(questionFormRefusal(questionForm));
       const questionType = o.question_type ?? null;
       if (questionType !== null && !(QUESTION_TYPES as readonly string[]).includes(questionType)) throw new Error(`Unknown question type "${questionType}".`);
-      const result = insertObservation.run(itemId, o.modality, o.task, o.help, o.outcome, o.claim, o.used_form, o.usage ?? null, o.quote, o.fix, o.chat_id, o.message_id, o.occurred_at, o.question_form ?? null, questionType);
+      const result = insertObservation.run(itemId, o.modality, o.task, o.help, o.outcome, o.claim, o.used_form, o.usage ?? null, o.quote, o.fix, o.chat_id, o.message_id, o.occurred_at, questionForm, questionType);
       if (!result.changes) continue; // this item already has an observation from this message
       // A right answer, helped or not, teaches the item a spelling only when the background
       // check marks its used form as the same word form written another way (spelling: true). Claims never do. A pick
@@ -416,11 +432,12 @@ export class Store {
     return this.transaction(() => {
       const touched = (this.db.prepare("SELECT DISTINCT item_id FROM observation WHERE chat_id = ?").all(chatId) as { item_id: number }[]).map(r => r.item_id);
       // A spelling another chat also taught stays: it is pointed at an observation left that teaches the same alias
-      // key (a right written or spoken answer, no claim, not a pick from options), and goes only when none is left.
+      // key (a right written answer, no claim, not a pick from options), and goes only when none is left. A spoken
+      // answer is never a spelling: nothing was written.
       const orphaned = this.db.prepare(`SELECT a.language, a.alias_key, a.item_id FROM item_alias a JOIN observation o ON o.id = a.observation_id
         WHERE o.chat_id = ?`).all(chatId) as { language: string; alias_key: string; item_id: number }[];
       const teachers = this.db.prepare(`SELECT id, used_form FROM observation WHERE item_id = ? AND chat_id <> ? AND outcome = 'right'
-        AND claim IS NULL AND task <> 'options' AND modality IN ('wrote', 'spoke') AND used_form IS NOT NULL ORDER BY id`);
+        AND claim IS NULL AND task <> 'options' AND modality = 'wrote' AND used_form IS NOT NULL ORDER BY id`);
       const repoint = this.db.prepare("UPDATE item_alias SET observation_id = ? WHERE language = ? AND alias_key = ? AND item_id = ?");
       const dropAlias = this.db.prepare("DELETE FROM item_alias WHERE language = ? AND alias_key = ? AND item_id = ?");
       for (const a of orphaned) {
@@ -481,20 +498,20 @@ export class Store {
     const row = this.db.prepare(`SELECT ${WAITS_FOR_ANSWER} AS waits FROM symbol_item i WHERE i.id = ?`).get(itemId) as { waits: number } | undefined;
     return row?.waits === 1;
   }
-  /** Every answer (no claims) of a language's words, or of all, by word, oldest first, with
-   * the word, date and id: one query for the page's ladders. */
+  /** Every answer (no claims, apart from a spoken "I don't know", read as a miss: LADDER_ROWS) of a language's words,
+   * or of all, by word, oldest first, with the word, date and id: one query for the page's ladders. */
   attemptsByItem(language: string | null): Map<number, AttemptRow[]> {
-    const rows = this.db.prepare(`SELECT o.id, o.item_id, o.modality, o.task, o.outcome, o.help, o.question_form, o.question_type, o.occurred_at
+    const rows = (this.db.prepare(`SELECT ${LADDER_COLUMNS}
       FROM observation o JOIN symbol_item i ON i.id = o.item_id
-      WHERE o.claim IS NULL AND (? IS NULL OR i.language = ?) ORDER BY o.occurred_at, o.id`).all(language, language) as unknown as AttemptRow[];
+      WHERE ${LADDER_ROWS} AND (? IS NULL OR i.language = ?) ORDER BY o.occurred_at, o.id`).all(language, language) as unknown as (AttemptRow & { claim: string | null })[]).map(ladderAnswer);
     const out = new Map<number, AttemptRow[]>();
     for (const row of rows) { const list = out.get(row.item_id); if (list) list.push(row); else out.set(row.item_id, [row]); }
     return out;
   }
   /** One word's answers as attemptsByItem reads them. */
   datedAttempts(itemId: number): AttemptRow[] {
-    return this.db.prepare(`SELECT id, item_id, modality, task, outcome, help, question_form, question_type, occurred_at FROM observation
-      WHERE item_id = ? AND claim IS NULL ORDER BY occurred_at, id`).all(itemId) as unknown as AttemptRow[];
+    return (this.db.prepare(`SELECT ${LADDER_COLUMNS} FROM observation o
+      WHERE o.item_id = ? AND ${LADDER_ROWS} ORDER BY o.occurred_at, o.id`).all(itemId) as unknown as (AttemptRow & { claim: string | null })[]).map(ladderAnswer);
   }
   /** The quotes of an item's answers saved as right, newest first (the pronunciation call's sentences). */
   rightQuotes(itemId: number): string[] {

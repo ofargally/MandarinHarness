@@ -10,7 +10,7 @@ import { QuietTimers } from "./extraction/quiet.ts";
 import { DEFAULT_SETTINGS, applyChange, cloneSettings, regionOf } from "./sessions/settings.ts";
 import { createTools, dueState, fixedSince, ladderPlace, ladderView, type LadderTrack } from "./tools.ts";
 import { DAY_START, startTwoTypesOnce, type AbilityState } from "./ladder/abilities.ts";
-import type { DrillForm } from "./questions/drill.ts";
+import type { LadderForm } from "./ladder/spoken-forms.ts";
 import { isDue } from "./ladder/scheduler.ts";
 import { problemSnapshot, renderAll, type LhMessage } from "./extraction/transcript.ts";
 import { PRACTICE_NOTE, PROBER_NOTE, TOOL_NOTE } from "./sessions/instructions.ts";
@@ -23,7 +23,8 @@ import { SUMMARY_TOOL, summaryTool } from "./questions/lesson-summary.ts";
 import { extractDefinition } from "./extraction/workers/extract.ts";
 import { resolveDefinition } from "./extraction/workers/resolve.ts";
 import { assessDefinition } from "./extraction/workers/assess.ts";
-import { correctionSceneType, practiceMemory, registerCardHandlers, registerPracticeTypes, typedTaskType, type LanguagesFollower, type QuestionsContext, type SpeechChecks } from "./questions-backend.ts";
+import { correctionSceneType, practiceMemory, registerCardHandlers, registerPracticeTypes, typedTaskType, type LanguagesFollower, type PracticeProblemChecks, type PracticeProblemDefinition, type QuestionsContext, type SpeechChecks } from "./questions-backend.ts";
+import { itemOf, wordKeys } from "./words/word-match.ts";
 
 export const DB_FILE = "language-repository.sqlite";
 
@@ -41,6 +42,9 @@ interface RepositoryBackendOptions {
   /** The speech part's checks of a hear drill's audio, and whether hear drills can be posed now. Without them, hear
    * drills are refused and due_items never suggests a heard step. */
   drillAudio?: SpeechChecks["drillAudio"];
+  /** The speech part's answer to whether a speaking question can be posed now in this language. Without it, due_items
+   * never names a spoken step. */
+  spokenReady?(language: string): boolean;
   /** The speech part's check of a correction scene's speakers against the dialogue voices. Without it, the scene is
    * checked as text only. */
   sceneAudio?: SpeechChecks["sceneAudio"];
@@ -48,7 +52,7 @@ interface RepositoryBackendOptions {
 
 /** A tile's bar for one track: each ability's state, easiest first; whether any answer was placed on the track;
  * and the red mark of an open miss. */
-export interface LadderBar { steps: { form: DrillForm; state: AbilityState }[]; tested: boolean; openMiss: boolean }
+export interface LadderBar { steps: { form: LadderForm; state: AbilityState }[]; tested: boolean; openMiss: boolean }
 const bar = (track: LadderTrack): LadderBar => ({ steps: track.steps.map(s => ({ form: s.form, state: s.state })), tested: track.tested, openMiss: track.openMiss });
 /** A pronunciation as the page shows it. */
 const shown = (rows: readonly PronunciationRow[] | undefined) => (rows ?? []).map(r => ({ pronunciation: r.pronunciation, notation: r.notation, meaning: r.meaning }));
@@ -72,6 +76,12 @@ export interface GetPronunciationsOutput { error: PronunciationError | null; mes
 export interface RepositoryConnection {
   /** The problems with a declared `target` in one chat, from validateDeclared. None outside a listed language's kinds. */
   targetProblems(chatId: string, target: unknown): string[];
+  /** Each entry of a declared `target` with every key it may be written as: the declared form, or the saved item's form
+   * for an id. Empty outside a listed language's kinds. */
+  targetWords(chatId: string, target: unknown): { word: string; keys: string[] }[];
+  /** Adds a practice problem type for the practice agent of the listed languages' practice kinds, as the repository's own
+   * are added; returns its removal. */
+  registerPracticeProblem<Payload, Submission>(definition: PracticeProblemDefinition, checks: PracticeProblemChecks<Payload, Submission>): () => void;
 }
 
 /** What the steps of activate share. */
@@ -92,16 +102,18 @@ export function activate(ctx: PluginBackendContext, options: RepositoryBackendOp
   let disposed = false;
   const offs: (() => void)[] = [];
   const repo = repositoryOf(ctx, options, store, () => disposed);
-  options.connect?.(connectionOf(repo));
+  // The practice problem types are made before the connection, which offers their registration to the speech part.
+  // They are registered with the host once the languages are synced below.
+  const memory = practiceMemory();
+  const practice = registerPracticeTypes(repo, options, memory);
+  offs.push(() => practice.dispose());
+  options.connect?.(connectionOf(repo, practice));
   const skipped = skippedMessages();
   const pipeline = pipelineOf(repo, skipped);
   const extraction = quietExtraction(repo);
   offs.push(() => extraction.quiet.dispose());
   offs.push(ctx.workers.register(extractDefinition()), ctx.workers.register(resolveDefinition()), ctx.workers.register(assessDefinition()));
   offs.push(registerRecordKind(ctx, pipeline));
-  const memory = practiceMemory();
-  const practice = registerPracticeTypes(repo, options, memory);
-  offs.push(() => practice.dispose());
   const typed = typedTaskType(repo);
   offs.push(() => typed.dispose());
   const scene = correctionSceneType(repo, options);
@@ -136,13 +148,27 @@ function repositoryOf(ctx: PluginBackendContext, options: RepositoryBackendOptio
   };
 }
 
-/** What the repository offers the speech part. */
-function connectionOf({ store, languageChat }: Repository): RepositoryConnection {
+/** What the repository offers the speech part, with `practice` the registration of the practice problem types. */
+function connectionOf({ store, languageChat }: Repository, practice: ReturnType<typeof registerPracticeTypes>): RepositoryConnection {
   return {
     targetProblems: (chatId, target) => {
       const kind = languageChat(chatId);
       return kind ? lessonTargetProblems(store, kind.language, target) : [];
     },
+    targetWords: (chatId, target) => {
+      const kind = languageChat(chatId);
+      if (!kind || !Array.isArray(target)) return [];
+      return target.flatMap(value => {
+        const entry = (value && typeof value === "object" ? value : {}) as { id?: unknown; form?: unknown; new?: unknown };
+        if (entry.id !== undefined && typeof entry.id !== "number") return [];
+        if (entry.form !== undefined && typeof entry.form !== "string") return [];
+        const declared = { ...(typeof entry.id === "number" ? { id: entry.id } : {}), ...(typeof entry.form === "string" ? { form: entry.form } : {}), ...(entry.new === true ? { new: true } : {}) };
+        const itemId = itemOf(store, kind.language, declared);
+        const word = declared.form ?? (itemId !== null ? store.item(itemId)?.form : undefined);
+        return word === undefined ? [] : [{ word, keys: wordKeys(store, kind.language, declared, itemId) }];
+      });
+    },
+    registerPracticeProblem: (definition, checks) => practice.registerPracticeProblem(definition, checks),
   };
 }
 
@@ -238,7 +264,8 @@ function registerLanguage({ ctx, store, options, kindOf }: Repository, code: str
       ctx.registerInstructions({ agents: ["practice"], sessionKinds: practice, text: PRACTICE_NOTE }),
       ctx.registerInstructions({ agents: ["prober"], sessionKinds: lessons, text: PROBER_NOTE }),
       ctx.registerTools({ agents: [...AGENTS], sessionKinds: all, create: ({ chatId, sessionKindId, agent }) =>
-        createTools(store, kindOf(sessionKindId), agent, () => ({ chatId, messages: ctx.learning.getSession(chatId)?.messages ?? [] }), language => options.drillAudio?.ready(language) ?? false) }),
+        createTools(store, kindOf(sessionKindId), agent, () => ({ chatId, messages: ctx.learning.getSession(chatId)?.messages ?? [] }), language => options.drillAudio?.ready(language) ?? false,
+            language => options.spokenReady?.(language) ?? false) }),
       // The lesson summary card, for the teacher of the lesson kinds only.
       ctx.registerTools({ agents: ["teacher"], sessionKinds: lessons, create: ({ chatId, sessionKindId }) => {
         const kind = kindOf(sessionKindId);
@@ -281,7 +308,7 @@ function overview({ ctx, store }: Repository, pipeline: Pipeline, input: unknown
     const ladder = ladderView(attempts.get(item.id) ?? [], reliableSince, twoTypesSince);
     return {
       ...item, dueState: item.due ? dueState({ due: item.due, due_day: item.due_day, state: item.state ?? 0 }, now) : null,
-      dueNow: dueNow(item, item.waits_for_answer, now), bars: { written: bar(ladder.written), heard: bar(ladder.heard) },
+      dueNow: dueNow(item, item.waits_for_answer, now), bars: { written: bar(ladder.written), heard: bar(ladder.heard), spoken: bar(ladder.spoken) },
       spellings: spellings.get(item.id) ?? [], pronunciations: shown(pronunciations.get(item.id)),
       pronunciationsFetchedAt: pronunciations_fetched_at, pronunciationsStale: pronunciations_stale === 1,
     };

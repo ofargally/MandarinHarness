@@ -34,9 +34,12 @@ export function preparePluginProblemSubmission(record: { id: string; messages: L
   const accepted = validatePluginProblemSubmission(snapshot, { chatId, submission: input.submission }, definition);
   if (!accepted.ok) throw new ChatInputError(accepted.problems.join("\n"));
   if (input.thinking !== undefined && typeof input.thinking !== "string") throw new ChatInputError("Problem thinking must be text");
+  // A hidden thinking box takes no thinking; the saved submission then carries an empty one.
+  if (snapshot.showThinking === false && input.thinking) throw new ChatInputError("Thinking is not applicable to this problem");
   let images;
   try { images = input.images === undefined ? undefined : preparePluginProblemSubmissionImages(input.images); }
   catch { throw new ChatInputError("Invalid problem submission images"); }
+  if (snapshot.showThinking === false && images?.thinking?.length) throw new ChatInputError("Thinking images are not applicable to this problem");
   const saved: Omit<PluginProblemSubmission, "submittedAt" | "processing"> = freezePluginQuestionValue({
     kind: "plugin-problem-submission", problemId: snapshot.problemId, pluginId: snapshot.pluginId,
     typeId: snapshot.typeId, contractVersion: snapshot.contractVersion, submission: accepted.value, thinking: input.thinking ?? "",

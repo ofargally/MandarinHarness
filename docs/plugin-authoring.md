@@ -804,7 +804,8 @@ These extension points share native host lifecycles; they are not generic form A
   validation and before save; finite-JSON results/errors are persisted and rendered by
   the plugin, not inferred as host correctness. [Question contract](plugin-question-contract.md).
 - **Practice:** register `registerProblemType` and `registerProblemRenderer` for the
-  native statement → plugin editor → Your thinking dock. Each submission follows
+  native statement → plugin editor → Your thinking dock (`showThinking: false` leaves
+  out the thinking box, as on question types). Each submission follows
   validate → optional `processSubmission` → save → continue. Processing supplies
   observations; only the model's existing `conclude` assesses/closes the problem.
   Native/plugin poses share one active-problem gate. [Problem contract](plugin-problem-contract.md).

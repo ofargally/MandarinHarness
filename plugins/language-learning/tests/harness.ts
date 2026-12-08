@@ -9,6 +9,7 @@ import { Store } from "../src/repository/db/store.ts";
 import type { SpeechCache } from "../src/speech/engine/cache.ts";
 import { createElevenLabsProvider } from "../src/speech/engine/elevenlabs.ts";
 import type { TtsProvider } from "../src/speech/engine/provider.ts";
+import type { SpeechToTextProvider } from "../src/speech/engine/transcriber.ts";
 
 export const ID = "language-learning";
 /** A well-formed ElevenLabs key for the fake provider. */
@@ -20,7 +21,7 @@ export function memoryCache(): SpeechCache {
 }
 
 /** A fake host context that refuses duplicates like the real host and counts what is still registered. */
-export function harness(t: TestContext, dataDirectory?: string, options: { languages?: string[]; sessions?: Record<string, string | { kind: string; messages: unknown[] }> } = {}) {
+export function harness(t: TestContext, dataDirectory?: string, options: { languages?: string[]; sessions?: Record<string, string | { kind: string; messages: unknown[] }>; transcribers?: SpeechToTextProvider[] } = {}) {
   const directory = dataDirectory ?? fs.mkdtempSync(path.join(os.tmpdir(), "lh-language-learning-backend-"));
   if (!dataDirectory) t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   if (options.languages) {
@@ -47,6 +48,7 @@ export function harness(t: TestContext, dataDirectory?: string, options: { langu
     listVoices: async () => [{ voiceId: "voice-a", name: "A" }, { voiceId: "voice-b", name: "B" }, { voiceId: "voice-c", name: "C" }],
   };
   const controller = new AbortController();
+  const listeners = new Set<(event: { type: string; chatId?: string }) => void>();
   const ctx = {
     manifest: { id: ID },
     dataDirectory: directory,
@@ -80,9 +82,13 @@ export function harness(t: TestContext, dataDirectory?: string, options: { langu
     registerToolFields: (value: object) => add("fields", value),
     registerSessionKind: (definition: { id: string }) => add("session kind", definition.id),
     registerRecordKind: (definition: { id: string }) => add("record kind", definition.id),
-    events: { emit() {}, on: (listener: unknown) => add("listener", listener) },
+    events: { emit() {}, on: (listener: (event: { type: string; chatId?: string }) => void) => {
+      listeners.add(listener);
+      const off = add("listener", listener);
+      return () => { listeners.delete(listener); off(); };
+    } },
   } as unknown as PluginBackendContext;
-  const cleanup = activate(ctx, { providers: [provider], cache: memoryCache() });
+  const cleanup = activate(ctx, { providers: [provider], cache: memoryCache(), ...(options.transcribers ? { transcribers: options.transcribers } : {}) });
   t.after(() => { cleanup(); controller.abort(); });
   const call = async <T>(name: string, input?: unknown) => {
     const handler = handlers.get(name);
@@ -100,7 +106,11 @@ export function harness(t: TestContext, dataDirectory?: string, options: { langu
       notes: [...(live.get("instructions") ?? [])].map(value => value as Filtered & { agents: string[]; text: string }).filter(value => value.agents.includes(agent) && applies(value)).map(value => value.text),
     };
   };
-  return { cleanup, call, names, size, live, counts, turn, questionTypes, problemTypes, directory };
+  /** Delivers an app event to the plugin's listeners, as the host does. */
+  const fire = (event: { type: string; chatId?: string }) => { for (const listener of [...listeners]) listener(event); };
+  /** The host disables the plugin: its activation signal aborts. */
+  const disable = () => controller.abort();
+  return { cleanup, call, names, size, live, counts, turn, fire, disable, questionTypes, problemTypes, directory };
 }
 type Filtered = { sessionKinds?: string[] };
 

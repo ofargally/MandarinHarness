@@ -1,4 +1,5 @@
 import { generationTimeoutMs, isLanguageTag, maxAudioBytes, SpeechError } from "./limits.ts";
+import { TAKE_EXTENSIONS, baseMimeType, type SpeechToTextProvider, type Transcript, type TranscriptionRequest, type TranscriptWord } from "./transcriber.ts";
 import { baseLanguage, type DialogueAudio, type DialogueRequest, type LineTiming, type LineTimings, type ModelInfo, type ProviderSettings, type SpeechAudio, type SynthesisRequest, type TtsProvider, type VoiceRef } from "./provider.ts";
 
 const ROOT = "https://api.elevenlabs.io";
@@ -103,10 +104,11 @@ export function readLineTimings(segments: unknown, lineCount: number): LineTimin
 }
 
 /** The permission each call needs on a restricted ElevenLabs key, as the ElevenLabs dashboard names it. */
-type KeyPermission = "Models: Read" | "Text to Speech" | "Voices: Read";
+type KeyPermission = "Models: Read" | "Speech to Text" | "Text to Speech" | "Voices: Read";
 
 const MISSING_PERMISSION: Record<KeyPermission, string> = {
   "Models: Read": "This API key can't read your ElevenLabs model list. Edit the key in ElevenLabs and turn on \"Models: Read\", or create a new key with it.",
+  "Speech to Text": "This API key can't write down speech. Edit the key in ElevenLabs and turn on \"Speech to Text\", or create a new key with it.",
   "Text to Speech": "This API key can't generate speech. Edit the key in ElevenLabs and turn on \"Text to Speech\", or create a new key with it.",
   "Voices: Read": "This API key can't read your ElevenLabs voices. Edit the key in ElevenLabs and turn on \"Voices: Read\", or create a new key with it.",
 };
@@ -130,10 +132,13 @@ async function replyStatus(response: Response, signal: AbortSignal): Promise<unk
 /** Reads the failure reply only for its status, because ElevenLabs reports a wrong key, a
  * missing key permission, a used-up quota and an unknown model as 400 or 401. The reply text is never shown. */
 async function failure(response: Response, permission: KeyPermission, signal: AbortSignal): Promise<SpeechError> {
-  let status: unknown;
-  if (response.status === 400 || response.status === 401 || response.status === 403) status = await replyStatus(response, signal);
-  else void response.body?.cancel().catch(() => {});
-  return failureFor(response.status, status, permission);
+  return failureFor(response.status, await failureStatus(response, signal), permission);
+}
+
+async function failureStatus(response: Response, signal: AbortSignal): Promise<unknown> {
+  if (response.status === 400 || response.status === 401 || response.status === 403) return replyStatus(response, signal);
+  void response.body?.cancel().catch(() => {});
+  return undefined;
 }
 
 /** Maps an HTTP status and the reply's `detail.status` to a readable error. */
@@ -188,39 +193,42 @@ function readVoice(value: unknown): VoiceRef | undefined {
   return ref;
 }
 
+const GENERATION_TIMED_OUT = "Speech generation took too long. Try again.";
+
+/** `outer` is the plugin's lifetime: when it ends, the request is cancelled and its reason rethrown.
+ * `timedOut` is the message shown when `ms` passes first. */
+async function withTimeout<T>(ms: number, work: (signal: AbortSignal) => Promise<T>, outer?: AbortSignal, timedOut = GENERATION_TIMED_OUT): Promise<T> {
+  outer?.throwIfAborted();
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cancel: (() => void) | undefined;
+  const stopped = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new SpeechError("timeout", timedOut));
+    }, ms);
+    if (outer) {
+      cancel = () => { controller.abort(outer.reason); reject(outer.reason); };
+      outer.addEventListener("abort", cancel, { once: true });
+    }
+  });
+  try {
+    return await Promise.race([work(controller.signal), stopped]);
+  } catch (error) {
+    if (outer?.aborted) throw outer.reason;
+    if (error instanceof SpeechError) throw error;
+    if (controller.signal.aborted) throw new SpeechError("timeout", timedOut);
+    throw new SpeechError("provider_failed", "Could not reach ElevenLabs. Check your connection and try again.");
+  } finally {
+    clearTimeout(timer);
+    if (cancel) outer?.removeEventListener("abort", cancel);
+  }
+}
+
 /** No automatic retries: a failed connection may already have been billed. */
 export function createElevenLabsProvider(options: { fetch?: typeof fetch; timeoutMs?: (text: string) => number } = {}): TtsProvider {
   const fetcher = options.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
   const timeoutFor = options.timeoutMs ?? generationTimeoutMs;
-
-  /** `outer` is the plugin's lifetime: when it ends, the request is cancelled and its reason rethrown. */
-  async function withTimeout<T>(ms: number, work: (signal: AbortSignal) => Promise<T>, outer?: AbortSignal): Promise<T> {
-    outer?.throwIfAborted();
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let cancel: (() => void) | undefined;
-    const stopped = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        controller.abort();
-        reject(new SpeechError("timeout", "Speech generation took too long. Try again."));
-      }, ms);
-      if (outer) {
-        cancel = () => { controller.abort(outer.reason); reject(outer.reason); };
-        outer.addEventListener("abort", cancel, { once: true });
-      }
-    });
-    try {
-      return await Promise.race([work(controller.signal), stopped]);
-    } catch (error) {
-      if (outer?.aborted) throw outer.reason;
-      if (error instanceof SpeechError) throw error;
-      if (controller.signal.aborted) throw new SpeechError("timeout", "Speech generation took too long. Try again.");
-      throw new SpeechError("provider_failed", "Could not reach ElevenLabs. Check your connection and try again.");
-    } finally {
-      clearTimeout(timer);
-      if (cancel) outer?.removeEventListener("abort", cancel);
-    }
-  }
 
   return {
     id: "elevenlabs",
@@ -334,6 +342,61 @@ export function createElevenLabsProvider(options: { fetch?: typeof fetch; timeou
         if (audio.byteLength > limit) throw new SpeechError("invalid_audio", "The generated audio is too large.");
         return { audio: checkMp3(audio), mimeType: "audio/mpeg", segments: readLineTimings(record.voice_segments, lines.length) };
       }, lifetime);
+    },
+  };
+}
+
+const TRANSCRIBE_MODEL = "scribe_v3";
+const TRANSCRIBE_TIMEOUT_MS = 30_000;
+/** A take's transcript is a few kilobytes: a take lasts at most MAX_TAKE_SECONDS. */
+const TRANSCRIPT_REPLY_LIMIT = 1024 * 1024;
+const TRANSCRIBE_TIMED_OUT = "Writing down the take took too long. Try again.";
+const TRANSCRIPT_UNREADABLE = "ElevenLabs returned an unreadable transcript. Try again.";
+
+/** Speech-to-text keeps the permission, quota, key and rate-limit texts; any other failure gets
+ * its own text, since the text-to-speech ones speak of voices and generated audio. */
+function transcribeFailure(httpStatus: number, status: unknown): SpeechError {
+  const error = failureFor(httpStatus, status, "Speech to Text");
+  if (error.code === "auth_failed" || error.code === "quota_exceeded" || error.code === "rate_limited") return error;
+  return new SpeechError("provider_failed", "ElevenLabs could not write down this take. Try again.");
+}
+
+/** The text and the spoken words with usable times; spacing, sound events and untimed words are dropped. */
+function readTranscript(value: unknown): Transcript {
+  const record = value && typeof value === "object" ? value as Record<string, unknown> : {};
+  if (typeof record.text !== "string") throw new SpeechError("provider_failed", TRANSCRIPT_UNREADABLE);
+  const words: TranscriptWord[] = [];
+  for (const item of Array.isArray(record.words) ? record.words : []) {
+    if (!item || typeof item !== "object") continue;
+    const word = item as Record<string, unknown>;
+    const { text, start, end } = word;
+    if (word.type !== "word" || typeof text !== "string" || typeof start !== "number" || typeof end !== "number") continue;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start > end) continue;
+    words.push({ text, start, end });
+  }
+  const duration = record.audio_duration_secs;
+  return { text: record.text, words, ...(typeof duration === "number" && Number.isFinite(duration) ? { durationSeconds: duration } : {}) };
+}
+
+/** No automatic retries: a failed connection may already have been billed. */
+export function createElevenLabsTranscriber(options: { fetch?: typeof fetch; timeoutMs?: number } = {}): SpeechToTextProvider {
+  const fetcher = options.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
+  return {
+    id: "elevenlabs",
+    label: "ElevenLabs",
+    transcribe({ audio, mimeType, language, apiKey, lifetime }: TranscriptionRequest): Promise<Transcript> {
+      return withTimeout(options.timeoutMs ?? TRANSCRIBE_TIMEOUT_MS, async signal => {
+        const type = baseMimeType(mimeType);
+        const form = new FormData();
+        form.set("model_id", TRANSCRIBE_MODEL);
+        form.set("language_code", baseLanguage(language));
+        form.set("timestamps_granularity", "word");
+        form.set("tag_audio_events", "false");
+        form.set("file", new Blob([new Uint8Array(audio)], { type }), `take.${TAKE_EXTENSIONS[type] ?? "bin"}`);
+        const response = await fetcher(`${API}/speech-to-text`, { method: "POST", headers: { "xi-api-key": apiKey, Accept: "application/json" }, body: form, signal, redirect: "error" });
+        if (!response.ok) throw transcribeFailure(response.status, await failureStatus(response, signal));
+        return readTranscript(await readJson(response, TRANSCRIPT_REPLY_LIMIT, signal, TRANSCRIPT_UNREADABLE));
+      }, lifetime, TRANSCRIBE_TIMED_OUT);
     },
   };
 }

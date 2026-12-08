@@ -8,13 +8,13 @@ import {
   type FilterKey, type SortKey, type WordGroup, type WordSummary, type WordsState,
 } from "./words-model.ts";
 import {
-  ALL_LANGUAGES, CLEAR, FILTER_LABELS, LANGUAGE_LABEL, LEGEND_BARS, LEGEND_RULE, LEGEND_STALE, STATE_NAMES, STEP_NAMES, stepLabel, LEVEL_ANY, LEVEL_FILTER, LOADING, NOT_ASSESSED, NO_MATCH, NO_WORDS,
+  ALL_LANGUAGES, CLEAR, FILTER_LABELS, LANGUAGE_LABEL, LEGEND_BARS, LEGEND_RULE, LEGEND_RULE_SPOKEN, LEGEND_STALE, STATE_NAMES, STEP_NAMES, stepLabel, LEVEL_ANY, LEVEL_FILTER, LOADING, NOT_ASSESSED, NO_MATCH, NO_WORDS,
   LANGUAGE_COLUMNS, OPEN_MISS_MARK, PROCESSING_DETAILS, STATUS, lastRun, searchHint, SEARCH_LABEL, SHOW_PRONUNCIATION, SORT_LABEL, SORT_LABELS, STALE_MARK, TAGS, TRACK_NAMES, barLabel, outOfDateCount, shownCount, wordCount,
 } from "./words-text.ts";
 import { el, inLanguage, levelName, plainButton } from "./words-nodes.ts";
 import { FILL, createWordPanel } from "./word-panel.ts";
 import { createPronunciations } from "./words-pronunciation.ts";
-import { createSpeechReadiness, mountPlayIcon, mountWordAudio, setUpSpeechLink, type WordSound } from "./word-sound.ts";
+import { createLanguageReadiness, mountPlayIcon, mountWordAudio, setUpSpeechLink, type WordSound } from "./word-sound.ts";
 
 interface WordsStatus { running: boolean; waitingForModels: boolean; lastError: string | null; lastRunAt: string | null }
 interface WordsLanguage { code: string; name: string; dueToday: number; chats: number; items: number; skipped: number }
@@ -95,7 +95,7 @@ const stepLabels = (value: LadderBar) => value.steps.map(s => stepLabel(STEP_NAM
 
 /** One track's bar: one step per ability, full when reliable, half when passed, empty with no pass; and a red mark on an
  * open miss. Each step's title names its ability and state. */
-function ladderBar(document: Document, track: "written" | "heard", value: LadderBar): HTMLElement {
+function ladderBar(document: Document, track: "written" | "heard" | "spoken", value: LadderBar): HTMLElement {
   const node = el(document, "span", "lr-words-bar");
   node.dataset.track = track;
   const labels = stepLabels(value);
@@ -112,6 +112,9 @@ function ladderBar(document: Document, track: "written" | "heard", value: Ladder
   }
   return node;
 }
+
+/** A tile's bars, in order. */
+const TRACKS = ["written", "heard", "spoken"] as const;
 
 /** The tags a tile carries. */
 export function tileTags(word: WordSummary): { key: string; text: string }[] {
@@ -132,7 +135,7 @@ function staleMark(document: Document): HTMLElement {
 
 interface TileOptions { showPronunciation: boolean; open: boolean; onOpen(): void }
 
-/** The word, its meaning, the tags and two bars; never the level. The whole tile opens the word; the Play
+/** The word, its meaning, the tags and three bars; never the level. The whole tile opens the word; the Play
  * slot sits beside the open button so a Play never opens the panel. */
 function wordTile(document: Document, word: WordSummary, options: TileOptions): { tile: HTMLElement; open: HTMLButtonElement; play: HTMLElement } {
   const tile = el(document, "div", "lr-words-tile");
@@ -141,9 +144,9 @@ function wordTile(document: Document, word: WordSummary, options: TileOptions): 
   const open = el(document, "button", "lr-words-tile__open");
   open.type = "button";
   const tags = tileTags(word);
-  const { written, heard } = word.bars;
+  const tracks = TRACKS.map(track => [track, word.bars[track]] as const);
   open.setAttribute("aria-label", [word.form, word.meaning, ...tags.map(t => t.text),
-    barLabel(TRACK_NAMES.written, stepLabels(written), written.openMiss), barLabel(TRACK_NAMES.heard, stepLabels(heard), heard.openMiss)].filter(Boolean).join(", "));
+    ...tracks.map(([track, value]) => barLabel(TRACK_NAMES[track], stepLabels(value), value.openMiss))].filter(Boolean).join(", "));
   open.setAttribute("aria-expanded", String(options.open));
   open.addEventListener("click", options.onOpen);
   open.append(inLanguage(el(document, "span", "lr-words-tile__form", word.form), word.language));
@@ -167,10 +170,9 @@ function wordTile(document: Document, word: WordSummary, options: TileOptions): 
     if (stale) row.append(staleMark(document));
     open.append(row);
   }
-  const tracks = el(document, "span", "lr-words-tracks");
-  tracks.append(el(document, "span", "lr-words-tracks__name", TRACK_NAMES.written), ladderBar(document, "written", written),
-    el(document, "span", "lr-words-tracks__name", TRACK_NAMES.heard), ladderBar(document, "heard", heard));
-  open.append(tracks);
+  const bars = el(document, "span", "lr-words-tracks");
+  for (const [track, value] of tracks) bars.append(el(document, "span", "lr-words-tracks__name", TRACK_NAMES[track]), ladderBar(document, track, value));
+  open.append(bars);
   const play = el(document, "span", "lr-words-tile__play");
   tile.append(open, play);
   return { tile, open, play };
@@ -417,18 +419,22 @@ export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps
   stale.append(staleMark(document), ` ${LEGEND_STALE}`);
   legend.append(sample, stale);
   const rule = el(document, "p", "lr-words-rule", LEGEND_RULE);
-  main.append(head, toolbar, chips, legend, rule, many, results, processing);
+  const spokenRule = el(document, "p", "lr-words-rule", LEGEND_RULE_SPOKEN);
+  main.append(head, toolbar, chips, legend, rule, spokenRule, many, results, processing);
   root.append(main, side);
   container.append(root);
   const tileButton = (id: number) => results.querySelector(`.lr-words-tile[data-id="${id}"] .lr-words-tile__open`) as HTMLButtonElement | null;
   // One readiness check per language; Play only where speech speaks the language.
-  const readiness = createSpeechReadiness(deps.sound, () => { grid.refresh(); panel.redraw(); });
+  const readiness = createLanguageReadiness(deps.sound, () => { grid.refresh(); panel.redraw(); });
+  // Whether speaking questions can be posed in a language: only the panel's Spoken ladder note reads it.
+  const speaking = createLanguageReadiness(deps.sound, () => panel.redraw(), (sound, language) => sound.speakingReady?.(language) ?? Promise.resolve(false));
   let tileAudio = new AbortController(), panelAudio = new AbortController();
   const pronunciations = createPronunciations({ call: deps.call, changed: () => void grid.load(), signal,
     canPlay: language => !!deps.sound && readiness.ready(language) === true });
   const panel = createWordPanel(side, {
     pronunciation: pronunciations.section,
     hearingReady: language => readiness.ready(language) !== false,
+    speakingReady: language => speaking.ready(language) !== false,
     wordPlay: (slots, word) => {
       panelAudio.abort();
       panelAudio = new AbortController();
@@ -510,7 +516,7 @@ export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps
   document.addEventListener("keydown", keys);
   const offNote = deps.onNotification(event => {
     if (event.topic === "changed") void grid.load();
-    else if (event.topic === "status-changed") readiness.reset();
+    else if (event.topic === "status-changed") { readiness.reset(); speaking.reset(); }
   });
   const offSync = deps.onResync(() => void grid.load());
   signal.addEventListener("abort", () => { offNote(); offSync(); document.removeEventListener("keydown", keys); tileAudio.abort(); panelAudio.abort(); root.remove(); }, { once: true });

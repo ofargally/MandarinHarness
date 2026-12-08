@@ -3,11 +3,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  ALL, anyFilter, cleared, filterCounts, initialState, matchesSearch, openingLanguage, searchKey, shownInOrder, sortWords, visibleWords, wordGroups,
+  ALL, anyFilter, cleared, filterCounts, initialState, matchesSearch, openingLanguage, readsNotHeard, searchKey, shownInOrder, sortWords, visibleWords, wordGroups,
   type WordsState,
 } from "../../../src/repository/page/words-model.ts";
 import { FILTER_LABELS, LEVEL_NAMES, NOT_ASSESSED } from "../../../src/repository/page/words-text.ts";
-import { NAMES, states, word, words } from "./words-fixtures.ts";
+import { NAMES, bar, states, word, words } from "./words-fixtures.ts";
 
 const forms = (list: readonly { form: string }[]) => list.map(w => w.form).sort();
 const state = (partial: Partial<WordsState> = {}): WordsState => ({ ...initialState(ALL), ...partial, filters: { ...initialState(ALL).filters, ...partial.filters } });
@@ -99,6 +99,15 @@ test("Reads, not yet heard is a written ability passed or reliable and no heard 
 test("Missed, not fixed: an open miss on either track", () => {
   const all = words();
   assert.deepEqual(forms(visibleWords(all, state({ filters: { missed: true } as never }))), ["买单", "刷卡"]);
+});
+
+test("Missed, not fixed counts an open miss on the Spoken bar; Reads, not yet heard reads only the written and heard bars", () => {
+  const hasOpenMiss = (w: ReturnType<typeof word>) => visibleWords([w], state({ filters: { missed: true } as never })).length === 1;
+  const spokenMiss = word("说", { bars: { written: bar(0, 4), heard: bar(0, 2), spoken: bar(2, 5, true) } });
+  assert.equal(hasOpenMiss(spokenMiss), true, "an open miss on the Spoken bar");
+  assert.equal(hasOpenMiss(word("说", { bars: { written: bar(0, 4), heard: bar(0, 2), spoken: bar(3, 5) } })), false, "spoken passes alone");
+  assert.equal(readsNotHeard(word("说", { bars: { written: bar(1, 4), heard: bar(0, 2), spoken: bar(3, 5) } })), true, "a spoken pass is no heard pass");
+  assert.equal(readsNotHeard(word("说", { bars: { written: bar(0, 4), heard: bar(0, 2), spoken: bar(3, 5) } })), false, "a spoken pass is no written pass");
 });
 
 test("Pronunciation to get: missing or out of date, with the out-of-date part counted apart", () => {

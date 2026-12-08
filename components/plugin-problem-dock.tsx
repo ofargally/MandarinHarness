@@ -24,6 +24,8 @@ export interface PluginProblemDockProps {
   expanded: boolean; onExpand(): void; ready: boolean; available: boolean;
   reconciliation: "ready" | "syncing" | "failed";
   preparing?: boolean; compactionRunning?: boolean; onEscape?: () => void;
+  /** Whether the page's dictation has somewhere to go: the thinking box, or an editor that takes speech when the box is hidden. */
+  onMicAvailable?(available: boolean): void;
   prepareSubmission?: PreparePluginProblemSubmission;
   send(input: ChatInput): Promise<boolean>;
 }
@@ -87,10 +89,13 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
     const capture = (): Extract<ChatInput, { type: "plugin-problem-submission" }> => {
       const now = current.current;
       if (!valid() || now.draft.submission.status !== "ready") throw new Error("Problem is no longer ready");
+      // A hidden thinking box sends no thinking and leaves the draft alone.
+      if (now.snapshot.showThinking === false) return { type: "plugin-problem-submission", problemId: now.snapshot.problemId, occurrence: now.occurrence, submission: now.draft.submission.value };
       captured = readThinking ? readThinking() : now.draft.thinking; revision = thinkingRevision.current;
       return { type: "plugin-problem-submission", problemId: now.snapshot.problemId, occurrence: now.occurrence, submission: now.draft.submission.value, thinking: captured };
     };
     const accepted = () => {
+      if (before.snapshot.showThinking === false) return;
       if (current.current.key === before.key && thinkingRevision.current === revision && before.draft.thinking === captured) {
         if (clearThinking) clearThinking(captured); else { before.draft.thinking = ""; render(); }
       }
@@ -115,6 +120,11 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
       if (editor.current?.contains(document.activeElement)) thinking?.focus(); else lease.current?.focus();
     },
   }), [controller]);
+  // As the question dock: with the thinking box hidden, the page's mic is on only while the editor takes speech, so the
+  // page's mic and an editor's own recorder never both listen.
+  const micAvailable = snapshot.showThinking !== false || (!!registration && owner.current === registration && ownerKey.current === key && !!lease.current?.speech && available && !failed);
+  const onMicAvailable = props.onMicAvailable;
+  useEffect(() => { if (!onMicAvailable) return; onMicAvailable(micAvailable); return () => onMicAvailable(false); }, [micAvailable, onMicAvailable]);
   const canSubmit = ready && reconciliation === "ready" && available && !!registration && owner.current === registration && ownerKey.current === key && !failed && !!lease.current?.ready && draft.submission.status === "ready" && !submitting;
   const unavailable = reconciliation === "ready" && (!available || !registration || failed);
   return <div ref={root} data-testid="plugin-problem-dock">
@@ -127,6 +137,11 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
           <div ref={editor} hidden={unavailable || failed} />
         </div>,
         prepare: (captureThinking, clearThinking) => { void latestSubmit.current(captureThinking, clearThinking); },
+        showThinking: snapshot.showThinking !== false,
+        appendTranscript: async text => {
+          const now = current.current;
+          if (!failed && now.available && now.registration && owner.current === now.registration && ownerKey.current === now.key) await lease.current?.append(text);
+        },
       }} />
   </div>;
 }

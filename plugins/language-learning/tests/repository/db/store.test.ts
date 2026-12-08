@@ -327,6 +327,18 @@ it("remembers a right hear_type drill answer as a spelling only when the learner
   assert.deepEqual(store.aliases(id!), [], "a heard hear_type answer keeps no spelling");
 });
 
+it("a purge never hands a spelling to a spoken answer: only a written answer can teach it", t => {
+  const { store, dispose } = tempStore(); t.after(dispose);
+  const strasse = { ref: "s", language: "de", kind: "word" as const, form: "Straße", form_key: formKey("Straße", "de"), meaning: "street" };
+  const { itemIds: [id] } = store.saveBatch("c1", "m1", [strasse], [{ ...evidence, chat_id: "c1", message_id: "m1", used_form: "Strasse", quote: "Strasse", item_ref: "s" }]);
+  assert.deepEqual(store.aliases(id!), ["Strasse"]);
+  // Another chat's spoken answer heard as the same letters.
+  store.saveBatch("c2", "b2", [], [{ ...evidence, chat_id: "c2", message_id: "m2", modality: "spoke", task: "cued_recall", used_form: "Strasse", quote: "Strasse",
+    question_form: "say_translate", question_type: "speaking", spelling: false, item_id: id! }]);
+  store.purgeChat("c1");
+  assert.deepEqual(store.aliases(id!), [], "the spoken answer keeps no spelling");
+});
+
 it("never lets a hear_type answer written in the language lift the level toward produces: it gives no write_cued pass", t => {
   const { store, dispose } = tempStore(); t.after(dispose);
   const { itemIds: [id] } = store.saveBatch("c1", "m1", [{ ref: "a", language: "zh", kind: "word", form: "面", form_key: "面", meaning: "noodles" }],
@@ -840,4 +852,73 @@ it("one save brings ذهب \"gold\" marked new twice, once with optional marks, 
   const ids = store.saveBroughtWords("ar", [{ form: "ذهب", meaning: "gold", new: true }, { form: "ذَهَب", meaning: "gold", new: true }]);
   assert.equal(ids.length, 1, "one word per letters in one save");
   assert.deepEqual(store.itemsIn("ar").map(i => [i.form, i.meaning]), [["ذهب", "went"], ["ذهب", "gold"]]);
+});
+
+// ─── Question forms checked in code ──────────────────────────────────────
+const tableSql = (db: DatabaseSync, name: string) => (db.prepare("SELECT sql FROM sqlite_master WHERE name = ?").get(name) as { sql: string | null } | undefined)?.sql ?? null;
+
+it("the version 1 schema accepts the spoken forms: its answers table holds no fixed list of question forms", t => {
+  const { store, dispose } = tempStore(); t.after(dispose);
+  assert.equal((store.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 1);
+  const sql = tableSql(store.db, "observation")!;
+  assert.equal(sql.includes("question_form IN"), false);
+  assert.equal(sql.includes("AUTOINCREMENT"), true, "ids are never reused");
+  assert.equal(sql.includes("modality IN ('heard','read','spoke','wrote')"), true, "the other column checks stay");
+  assert.equal(sql.includes("CHECK (fix IS NULL OR outcome IN ('wrong','partial'))"), true, "the table checks stay");
+});
+
+it("checks the question form in code: a spoken form is saved with the question type speaking, an unknown form refuses the whole batch", t => {
+  const { store, dispose } = tempStore(); t.after(dispose);
+  const item = withItem(store);
+  store.saveBatch("c1", "b2", [], [{ ...evidence, message_id: "m2", modality: "spoke", task: "cued_recall", question_form: "say_translate", question_type: "speaking", item_id: item }]);
+  assert.deepEqual([store.observationsFor("c1", "m2")[0]!.question_form, store.observationsFor("c1", "m2")[0]!.question_type], ["say_translate", "speaking"]);
+  assert.throws(() => store.saveBatch("c1", "b3", [], [
+    { ...evidence, message_id: "m3", item_id: item },
+    { ...evidence, message_id: "m4", question_form: "essay", item_id: item },
+  ]), /^Error: Unknown question form "essay"\.$/);
+  assert.equal(store.allObservations(item).length, 2, "the refused batch saves nothing");
+  store.db.prepare("UPDATE observation SET question_form = 'say_own' WHERE message_id = 'm2'").run();
+  assert.equal(store.observationsFor("c1", "m2")[0]!.question_form, "say_own", "the table itself takes any form");
+});
+
+it("the ladders read a dont_know claim at a spoken form as an unaided spoken miss, and every other claim not at all", t => {
+  const { store, dispose } = tempStore(); t.after(dispose);
+  const item = withItem(store);
+  const claim = (message: string, value: string, form: string, at: string) => ({ ...evidence, modality: null, task: null, help: null, outcome: null, claim: value, used_form: null,
+    message_id: message, occurred_at: at, question_form: form, question_type: null, item_id: item });
+  store.saveBatch("c1", "b2", [], [
+    claim("m2", "dont_know", "say_translate", "2026-11-16T00:00:00.000Z"),
+    claim("m3", "knows", "say_read", "2026-11-17T00:00:00.000Z"),
+    claim("m4", "asked_meaning", "say_reply", "2026-11-18T00:00:00.000Z"),
+    claim("m5", "dont_know", "write_cued", "2026-11-19T00:00:00.000Z"),
+  ]);
+  const ladder = store.datedAttempts(item).filter(a => a.question_form !== null);
+  assert.deepEqual(ladder.map(({ modality, task, outcome, help, question_form }) => ({ modality, task, outcome, help, question_form })),
+    [{ modality: "spoke", task: "cued_recall", outcome: "wrong", help: "none", question_form: "say_translate" }]);
+  assert.deepEqual(store.attemptsByItem("es").get(item)!.filter(a => a.question_form !== null), ladder, "the page's query reads them the same way");
+});
+
+it("a word whose only evidence is a spoken \"I don't know\" is scheduled as after a first typed miss; a typed or heard \"I don't know\" still waits for an answer", t => {
+  const { store, dispose } = tempStore(); t.after(dispose);
+  const at = "2026-11-16T10:00:00.000Z";
+  const word = (ref: string, form: string) => ({ ref, language: "es", kind: "word" as const, form, form_key: form, meaning: form });
+  const claim = (ref: string, message: string, form: string | null) => ({ ...evidence, modality: null, task: null, help: null, outcome: null, claim: "dont_know", used_form: null,
+    message_id: message, occurred_at: at, question_form: form, question_type: form === null ? null : "speaking", item_ref: ref });
+  const { itemIds: [spoken, typedMiss, typedDontKnow, heardDontKnow] } = store.saveBatch("c1", "b1",
+    [word("a", "perro"), word("b", "gato"), word("c", "pato"), word("d", "lobo")], [
+      claim("a", "m1", "say_translate"),
+      { ...evidence, outcome: "wrong", used_form: "gata", fix: "gato", message_id: "m2", occurred_at: at, question_form: "write_cued", question_type: "drill", item_ref: "b" },
+      { ...claim("c", "m3", "write_cued"), question_type: "drill" },
+      { ...claim("d", "m4", "hear_type"), question_type: "drill" },
+    ]);
+  assert.equal(store.waitsForAnswer(spoken!), false, "a spoken miss is an answer");
+  assert.equal(store.claimedUnknown(spoken!), false);
+  assert.equal(store.schedule(spoken!)!.due, store.schedule(typedMiss!)!.due, "due as after a first typed miss");
+  const scheduled = store.scheduledItems("es").map(i => i.id);
+  assert.ok(scheduled.includes(spoken!) && scheduled.includes(typedMiss!));
+  for (const waiting of [typedDontKnow!, heardDontKnow!]) {
+    assert.equal(store.waitsForAnswer(waiting), true, "a typed or heard \"I don't know\" waits for an answer");
+    assert.equal(store.claimedUnknown(waiting), true);
+    assert.equal(scheduled.includes(waiting), false);
+  }
 });

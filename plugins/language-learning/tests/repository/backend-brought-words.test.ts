@@ -112,6 +112,18 @@ it("when a lesson turn settles, a target entry marked new on a quiz, a typed tas
   assert.equal(store.itemsIn("ar").length, count, "a lesson entry without new saves nothing at settle");
 });
 
+it("a target entry marked new on a speaking question saves its word when the lesson turn settles, like a typed question", async t => {
+  const h = harness(t, [{ id: "lesson", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: "language-learning:ar-lesson" }], { languages: ["ar"] });
+  const store = h.db();
+  store.saveBatch("old", "b1", [{ ref: "went", language: "ar", kind: "word", form: "ذهب", form_key: "ذهب", meaning: "went" }], []);
+  h.emit("turn-started", "lesson");
+  (h.records.get("lesson") as unknown as { messages: unknown[] }).messages.push({ id: "a1", role: "assistant", content: [{ type: "toolCall", id: "q1", name: "speaking_question", arguments: {} }],
+    lhQuestions: { "0": { questionId: "qq1", typeId: "speaking", variant: "teach", input: { question: "?", type: "check", nodeId: "n1", payload: { target: [{ form: "ذهب", meaning: "gold", new: true }] } } } }, stopReason: "toolUse", timestamp: 1 });
+  h.emit("turn-settled", "lesson");
+  await flush();
+  assert.deepEqual(store.itemsIn("ar").map(i => [i.form, i.meaning]), [["ذهب", "went"], ["ذهب", "gold"]]);
+});
+
 it("a drill entry marked new saves Schloss \"lock\" beside Schloss \"castle\", and замо́к \"lock\" beside за́мок \"castle\" under its own key", async t => {
   const h = harness(t, [{ id: "de", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: "language-learning:de-practice" }, { id: "ru", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: "language-learning:ru-practice" }], { languages: ["de", "ru"] });
   const store = h.db();

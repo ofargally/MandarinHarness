@@ -42,9 +42,11 @@ export const SHOW_PRONUNCIATION = "Show pronunciation";
 export const LEGEND_BARS = "full: reliable · half: passed · empty: no pass yet · red: an open miss";
 /** The rule for reliable, under the legend. */
 export const LEGEND_RULE = "Reliable: passed again, on more than one day and in more than one kind of question, since the last miss. An ability already reliable when kinds of question started to count keeps it until its next miss.";
+/** After the rule for reliable: the Spoken ladder needs no second kind of question. */
+export const LEGEND_RULE_SPOKEN = "On the Spoken ladder, kinds of question do not count.";
 export const LEGEND_STALE = "pronunciation out of date";
 export const STALE_MARK = "Pronunciation out of date";
-export const TRACK_NAMES = { written: "Written", heard: "Heard" } as const;
+export const TRACK_NAMES = { written: "Written", heard: "Heard", spoken: "Spoken" } as const;
 /** The four state names on screen, by the ladder code's state. */
 export const STATE_NAMES = { not_tested: "not tested", not_passed: "not passed yet", passed: "passed", reliable: "reliable" } as const;
 /** One step of a tile's bar: the ability's name, then its state ("Recognise it reliable"). */
@@ -89,6 +91,7 @@ export const ONE_DAY = "All of this is from one day. A word sticks after right a
 export const STEP_NAMES = {
   read_pick: "Recognise it", write_cued: "Recall it with a cue", write_free: "Recall it without a cue", own_sentence: "Use it in your own sentence",
   hear_pick: "Recognise it by ear", hear_type: "Write down what you heard",
+  say_read: "Read it aloud", say_repeat: "Repeat", say_translate: "Translate", say_reply: "Reply", say_own: "Use the word",
 } as const;
 /** The marks. A step's state chip is one of STATE_NAMES; beside it "missed" while its miss is open, and
  * "next". "helped" marks an answer in Mistakes and Where you met it; on a step it is only a note. */
@@ -112,9 +115,10 @@ export const STAYS_HERE = ". It stays here until it is passed again.";
 export const HEARD_DONE_LINE = "Heard forms reliable.";
 const NUMBER_WORDS = ["", "one", "two", "three"] as const;
 /** What a passed ability still lacks to be reliable, in words, never as a count, from what counts
- * toward reliable so far (answers, study days, kinds of question). */
-export function stillNeeds(counted: { answers: number; days: number; types: number }): string {
-  const missing = { answers: RELIABLE_ANSWERS - counted.answers, days: RELIABLE_DAYS - counted.days, types: RELIABLE_TYPES - counted.types };
+ * toward reliable so far (answers, study days, kinds of question). `twoTypes: false` leaves the kinds of question out,
+ * as abilityStates does for the Spoken ladder, whose answers all come from one kind of question. */
+export function stillNeeds(counted: { answers: number; days: number; types: number }, twoTypes = true): string {
+  const missing = { answers: RELIABLE_ANSWERS - counted.answers, days: RELIABLE_DAYS - counted.days, types: twoTypes ? RELIABLE_TYPES - counted.types : 0 };
   const days = missing.days >= 2 ? "on two different days" : missing.days === 1 ? "on another day" : "";
   const types = missing.types >= 2 ? "in two kinds of question" : missing.types === 1 ? "in another kind of question" : "";
   if (missing.answers <= 0) return `Still needs a right answer ${[days, types].filter(Boolean).join(", ")}.`;
@@ -123,6 +127,8 @@ export function stillNeeds(counted: { answers: number; days: number; types: numb
   return `Still needs ${[answers, days, types].filter(Boolean).join(", ")}.`;
 }
 export const HEARING_NEEDS_SPEECH = "Hearing tests need speech set up.";
+/** Under the Spoken ladder's next test while speaking questions are off or cannot be used in the word's language. */
+export const SPEAKING_NEEDS_SETUP = "Speaking tests need Speaking questions on in Text-to-speech settings.";
 export const unpromptedLine = (n: number) => `Used on your own ${n} ${n === 1 ? "time" : "times"}. Not a test, so it does not count as a pass.`;
 export const NO_MISTAKES = "No mistakes on this word.";
 export const MISTAKE_LABELS = { wrote: "You wrote", correct: "Correct", yours: "Your wording", natural: "Natural", fix: "Fix: " } as const;

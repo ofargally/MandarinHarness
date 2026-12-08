@@ -1,14 +1,14 @@
 /** The word page as a side panel on the right, with the grid still visible. Its eight sections come in the
- * order: the word, its pronunciations, the level, the two ladders, Mistakes and fixes, Where you met it, Review
+ * order: the word, its pronunciations, the level, the three ladders, Mistakes and fixes, Where you met it, Review
  * schedule, and How the level was decided (folded). Each list shows its newest five, with "Show all". It closes
  * with its button and Esc; up and down arrows step through the tiles on screen. */
 import type { AbilityState } from "../ladder/abilities.ts";
-import type { DrillForm } from "../questions/drill.ts";
+import type { LadderForm } from "../ladder/spoken-forms.ts";
 import type { LadderStep, LadderTrack, LadderView } from "../tools.ts";
 import type { PronunciationShown, WordSummary } from "./words-model.ts";
 import { el, inLanguage, levelName, plainButton, shortDate } from "./words-nodes.ts";
 import {
-  CLAIMS, CLOSE_PANEL, DECIDED, DELETED_CHAT, HEARD_DONE_LINE, HEARING_NEEDS_SPEECH, LADDERS_NOTE, LEVEL_NOTE, MARKS, MOVED_LEVEL_NOTE, MISTAKE_LABELS, NEXT_TEST, NEXT_WORD,
+  CLAIMS, CLOSE_PANEL, DECIDED, DELETED_CHAT, HEARD_DONE_LINE, HEARING_NEEDS_SPEECH, SPEAKING_NEEDS_SETUP, LADDERS_NOTE, LEVEL_NOTE, MARKS, MOVED_LEVEL_NOTE, MISTAKE_LABELS, NEXT_TEST, NEXT_WORD,
   NOT_ASSESSED_NOTE, NO_MISTAKES, ONE_DAY, OUTCOMES, OWN_SENTENCE_NOTE, PANEL_KEYS, PANEL_LABEL, PANEL_LOADING, PREVIOUS_WORD, SCHEDULE, SCHEDULER_FIELDS,
   SCHEDULER_STATES, SECTIONS, SHOWN_PER_SECTION, SHOW_NEWEST, STATE_NAMES, STAYS_HERE, STEP_NAMES, TAGS, TRACK_NAMES, UNPROMPTED_PLACE, UNTITLED_CHAT, ALSO_WRITTEN, PRONUNCIATION_COLUMNS, assessedNote,
   byStep, countingAgain, dueOn, helpedNote, missedKept, missedOn, movedNote, overdueSince, panelPosition, rawTitle, reliableUntil, showAll, stabilityDays, stillNeeds, unpromptedLine,
@@ -20,7 +20,7 @@ export interface WordObservation {
   id: number; modality: string | null; task: string | null; help: string | null; outcome: string | null; claim: string | null;
   used_form: string | null; usage: string | null; quote: string; fix: string | null; chat_id: string; occurred_at: string; question_form?: string | null;
   chatTitle: string | null; chatCreatedAt: string | null;
-  step: { track: "written" | "heard"; form: DrillForm } | null; fixed: boolean;
+  step: { track: "written" | "heard" | "spoken"; form: LadderForm } | null; fixed: boolean;
 }
 export interface WordDetail {
   item: { id: number; language: string; kind: string; form: string; meaning: string };
@@ -79,6 +79,8 @@ interface PanelHost {
   changed(): void;
   /** Whether hearing tests can be posed: speech set up for the language. Assumed while unknown. */
   hearingReady?(language: string): boolean;
+  /** Whether speaking tests can be posed: speaking questions on and ready for the language. Assumed while unknown. */
+  speakingReady?(language: string): boolean;
   /** Fills the Play slot next to the word, and the slot under the heading for what Play adds there. */
   wordPlay?(slots: { play: HTMLElement; more: HTMLElement }, word: WordSummary): void;
   /** The language's name, for the line under the meaning. */
@@ -185,7 +187,7 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
     return node;
   }
 
-  function ladder(track: "written" | "heard", value: LadderTrack, next: { form: string; note?: string } | null, language: string): HTMLElement {
+  function ladder(track: "written" | "heard" | "spoken", value: LadderTrack, next: { form: string; note?: string } | null, language: string): HTMLElement {
     const box = el(document, "div", "lr-words-ladder");
     box.dataset.track = track;
     box.append(el(document, "div", "lr-words-ladder__title", TRACK_NAMES[track]));
@@ -212,7 +214,8 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
       }
       // A passed ability says what it still needs to become reliable, and from when it counts.
       if (step.state === "passed") {
-        notes.push(["need", stillNeeds({ ...step.counted, types: step.counted.types.length })]);
+        // The Spoken ladder needs no second kind of question (abilityStates' twoTypes).
+        notes.push(["need", stillNeeds({ ...step.counted, types: step.counted.types.length }, track !== "spoken")]);
         // A miss from before the reliable_since time is not where counting starts; that time is.
         if (step.missedAt && step.countsFromMiss) notes.push(["since", countingAgain(shortDate(step.missedAt))]);
       }
@@ -239,13 +242,16 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
     box.append(nextLine);
     // The heard next test still shows without speech, with a note.
     if (track === "heard" && next && host.hearingReady && !host.hearingReady(language)) box.append(el(document, "p", "lr-words-small", HEARING_NEEDS_SPEECH));
+    // The spoken next test likewise, while speaking questions are off or cannot be used in the word's language.
+    if (track === "spoken" && next && host.speakingReady && !host.speakingReady(language)) box.append(el(document, "p", "lr-words-small", SPEAKING_NEEDS_SETUP));
     return box;
   }
 
   function laddersSection(word: WordSummary, detail: WordDetail): HTMLElement {
     const node = section("ladders", LADDERS_NOTE);
     const both = el(document, "div", "lr-words-ladders");
-    both.append(ladder("written", detail.ladder.written, detail.ladder.next_test, word.language), ladder("heard", detail.ladder.heard, detail.ladder.next_heard, word.language));
+    both.append(ladder("written", detail.ladder.written, detail.ladder.next_test, word.language), ladder("heard", detail.ladder.heard, detail.ladder.next_heard, word.language),
+      ladder("spoken", detail.ladder.spoken, detail.ladder.next_spoken, word.language));
     node.append(both);
     if (detail.unprompted > 0) node.append(el(document, "p", "lr-words-unprompted", unpromptedLine(detail.unprompted)));
     return node;

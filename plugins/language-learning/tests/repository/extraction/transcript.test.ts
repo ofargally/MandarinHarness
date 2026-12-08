@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { parseDeclared, renderAll, selectBatch, stripCitations, tokensOf, type LhMessage, type RenderedMessage } from "../../../src/repository/extraction/transcript.ts";
+import { lastProblemWasSpeaking, lastQuestionWasSpeaking, parseDeclared, renderAll, selectBatch, stripCitations, tokensOf, type LhMessage, type RenderedMessage } from "../../../src/repository/extraction/transcript.ts";
 import { slowPlaybackUsed } from "../../../src/repository/questions/practice-types.ts";
 import { validateExtract } from "../../../src/repository/extraction/workers/extract.ts";
 import { fakeConclude, fakePose, fakeSubmit, withFakeType } from "../questions/fake-practice-type.ts";
 import { storyConclude, storyPayload, storyPose, storySubmit } from "../questions/story-fixtures.ts";
 import { hingeConclude, hingePayload, hingePose, hingeSubmit } from "../questions/hinge-fixtures.ts";
 import { dictoglossConclude, dictoglossPayload, dictoglossPose, dictoglossSubmit } from "../questions/dictogloss-fixtures.ts";
+import { lessonSpeakingPose, lessonSpeakingReply, speakingConclude, speakingPayload, speakingPose, speakingResult, speakingSubmit } from "../questions/speaking-fixtures.ts";
 
 const t = 1_700_000_000_000;
 /** What a host batch of these messages extracts (null: nothing yet). */
@@ -735,4 +736,144 @@ it("reads \"I don't know\" on a dictogloss as the press marker when it judges on
   assert.equal(byId.get("u1")!.afterFirstAnswer, true, "the press is the first answer");
   assert.deepEqual(byId.get("g2")!.lines, ['SUBMISSION [g2] (pressed "I don\'t know")']);
   assert.deepEqual(byId.get("g2")!.test, { modality: null, task: "cued_recall", form: "hear_type", type: "dictogloss", target: [{ id: 3 }] });
+});
+
+it("renders a speaking question's pose with its declared target, and its answer as take 1 heard with the spoken test and the card's results", () => {
+  const payload = { task: "translate", target: [{ form: "茶", meaning: "tea", new: true }, { id: 4 }], language: "zh", sentence: "我想要一杯茶。", pronunciation: "Wǒ xiǎng yào yì bēi chá.", meaning: "I want a cup of tea." };
+  const graded = { modality: "speaking", task: "translate", outcome: "answered", checked: "c", notChecked: "n", takeCount: 2,
+    take1: { heard: "我想要一杯叉。", seconds: 2.1, targets: [{ word: "茶", result: "not heard", lookedFor: "茶" }, { word: "要", result: "heard", lookedFor: "要" }], closest: "sentence", differences: [{ expected: "茶", heard: "叉" }] },
+    laterTakes: ["Take 2: all target words heard; same as the closest sentence."] };
+  const pose = (id: string) => lessonSpeakingPose(id, payload);
+  const reply = lessonSpeakingReply;
+  const r = renderAll([
+    pose("s1"), reply("s1", { status: "answered" }, { result: graded }),
+    pose("s2"), reply("s2", { status: "skipped" }, { result: { modality: "speaking", task: "translate", outcome: "skipped", assessment: "unassessed" } }),
+    pose("s3"), reply("s3", { status: "dont_know" }, { result: { modality: "speaking", task: "translate", outcome: "dont_know" } }),
+    pose("s4"), reply("s4", { status: "answered" }, { result: { ...graded, take1: { ...graded.take1, heard: "" } } }),
+    pose("s5"), reply("s5", { status: "answered" }, { error: "Your takes were lost when the app restarted. Record again." }),
+  ] as unknown as LhMessage[]);
+  const byId = new Map(r.map(m => [m.id, m]));
+  const test = { modality: "spoke", task: "cued_recall", form: "say_translate", type: "speaking", target: payload.target };
+  for (const id of ["s1", "s2", "s3", "s4", "s5"]) {
+    const asked = byId.get(`a-${id}`)!;
+    assert.match(asked.lines[0]!, new RegExp(`^QUESTION \\[${id}\\] \\(Speaking question\\) \\{"question":"Say it\\.","payload":`));
+    assert.deepEqual(asked.declared, [{ callId: id, entries: payload.target }], `${id}: the target is declared`);
+  }
+  const s1 = byId.get("r-s1")!;
+  assert.deepEqual(s1.lines, ["ANSWER [r-s1] to [s1] 我想要一杯叉。", `PROCESSING [r-s1] ${JSON.stringify(graded)}`]);
+  assert.equal(s1.evidenceText, "我想要一杯叉。");
+  assert.deepEqual(s1.test, test);
+  assert.deepEqual(s1.spoken, [{ entry: { form: "茶", meaning: "tea", new: true }, result: "not heard", lookedFor: "茶" }, { entry: { id: 4 }, result: "heard", lookedFor: "要" }]);
+  assert.deepEqual(s1.codeObservations, [{ entry: { form: "茶", meaning: "tea", new: true }, quote: "我想要一杯叉。", usedForm: "我想要一杯叉。", outcome: "wrong", help: "none", form: "say_translate", type: "speaking" }],
+    "the not heard word, where the extractor gives none");
+  const s4 = byId.get("r-s4")!;
+  assert.deepEqual(s4.lines[0], "ANSWER [r-s4] to [s4] (nothing heard)");
+  assert.equal(s4.codeObservations?.[0]?.quote, "(nothing heard)");
+  const s3 = byId.get("r-s3")!;
+  assert.deepEqual(s3.lines, [`ANSWER [r-s3] to [s3] (pressed "I don't know")`, `PROCESSING [r-s3] {"modality":"speaking","task":"translate","outcome":"dont_know"}`]);
+  assert.deepEqual(s3.test, test);
+  assert.deepEqual(s3.spoken, []);
+  assert.deepEqual(s3.codeObservations, [
+    { entry: { form: "茶", meaning: "tea", new: true }, quote: `(pressed "I don't know")`, claim: "dont_know", form: "say_translate", type: "speaking" },
+    { entry: { id: 4 }, quote: `(pressed "I don't know")`, claim: "dont_know", form: "say_translate", type: "speaking" },
+  ], "a dont_know claim on each target word");
+  for (const id of ["s2", "s5"]) {
+    const answered = byId.get(`r-${id}`)!;
+    assert.deepEqual(answered.lines, [], id);
+    assert.equal(answered.evidenceText, "");
+    assert.equal(answered.test, undefined);
+    assert.equal(answered.spoken, undefined);
+    assert.equal(answered.codeObservations, undefined);
+  }
+});
+
+it("reads a speaking answer's stray thinking as context only, and each task as its spoken form", () => {
+  const forms: [string, string, string][] = [["read_aloud", "say_read", "cued_recall"], ["repeat", "say_repeat", "cued_recall"], ["translate", "say_translate", "cued_recall"], ["reply", "say_reply", "free_recall"], ["use_word", "say_own", "free_recall"]];
+  for (const [task, form, kind] of forms) {
+    const payload = { task, target: [{ id: 4 }], language: "es", sentence: "Quiero un café." };
+    const r = renderAll([
+      lessonSpeakingPose("s1", payload),
+      lessonSpeakingReply("s1", { status: "answered" }, { result: { modality: "speaking", task, outcome: "answered", take1: { heard: "Quiero un café.", targets: [{ word: "café", result: "heard", lookedFor: "café" }] } } },
+        { thinking: "I think so" }),
+    ] as unknown as LhMessage[]);
+    const answered = r[1]!;
+    assert.equal(answered.lines.includes("LEARNER-NOTES [r-s1] I think so"), true, task);
+    assert.equal(answered.evidenceText, "Quiero un café.");
+    assert.deepEqual([answered.test?.form, answered.test?.task, answered.test?.modality], [form, kind, "spoke"], task);
+  }
+});
+
+it("renders a practice speaking submission as take 1 heard, its thinking as notes, its processing, the spoken test and the card's results; a second one is a later answer", () => {
+  const target = [{ id: 3 }, { form: "café", meaning: "coffee" }];
+  const result = speakingResult("Quiero un cafe", [{ word: "un", result: "heard", lookedFor: "un" }, { word: "café", result: "not heard", lookedFor: "café" }]);
+  const r = renderAll([
+    ...speakingPose(1, speakingPayload(target)),
+    speakingSubmit("k1", 1, { status: "answered" }, { result }, "I said it fast"),
+    speakingSubmit("k2", 1, { status: "answered" }, { result }),
+    ...speakingConclude(1),
+    ...speakingPose(2, speakingPayload(target, "reply")),
+    speakingSubmit("k3", 2, { status: "answered" }, { error: "Your takes were lost when the app restarted. Record again." }, "notes"),
+    ...speakingConclude(2),
+    ...speakingPose(3, speakingPayload(target, "use_word")),
+    speakingSubmit("k4", 3, { status: "dont_know" }, { result: { modality: "speaking", task: "use_word", outcome: "dont_know" } }),
+    ...speakingConclude(3),
+    ...speakingPose(4, speakingPayload(target)),
+    speakingSubmit("k5", 4, { status: "skipped" }, { result: { modality: "speaking", task: "translate", outcome: "skipped", assessment: "unassessed" } }),
+  ] as unknown as LhMessage[]);
+  const byId = new Map(r.map(m => [m.id, m]));
+  assert.deepEqual(byId.get("ka1")!.declared, [{ callId: "kt1", entries: target }]);
+  const first = byId.get("k1")!;
+  assert.deepEqual(first.lines, ["SUBMISSION [k1] Quiero un cafe", "LEARNER-NOTES [k1] I said it fast", `PROCESSING [k1] ${JSON.stringify(result)}`]);
+  assert.equal(first.evidenceText, "Quiero un cafe", "the thinking is never quotable");
+  assert.deepEqual(first.test, { modality: "spoke", task: "cued_recall", form: "say_translate", type: "speaking", target });
+  assert.deepEqual(first.spoken, [{ entry: { id: 3 }, result: "heard", lookedFor: "un" }, { entry: { form: "café", meaning: "coffee" }, result: "not heard", lookedFor: "café" }]);
+  assert.deepEqual(first.codeObservations, [{ entry: { form: "café", meaning: "coffee" }, quote: "Quiero un cafe", usedForm: "Quiero un cafe", outcome: "wrong", help: "none", form: "say_translate", type: "speaking" }]);
+  assert.equal(first.afterFirstAnswer, undefined);
+  assert.equal(byId.get("k2")!.afterFirstAnswer, true, "a second submission is saved helped");
+  const failed = byId.get("k3")!;
+  assert.deepEqual(failed.lines, [], "a processing error: no evidence, its thinking included");
+  assert.equal(failed.evidenceText, "");
+  assert.equal(failed.test, undefined);
+  const dontKnow = byId.get("k4")!;
+  assert.deepEqual(dontKnow.lines.slice(0, 1), ['SUBMISSION [k4] (pressed "I don\'t know")']);
+  assert.deepEqual(dontKnow.test?.form, "say_own");
+  assert.deepEqual(dontKnow.codeObservations?.map(o => [o.claim, o.form]), [["dont_know", "say_own"], ["dont_know", "say_own"]]);
+  const skipped = byId.get("k5")!;
+  assert.equal(skipped.evidenceText, "");
+  assert.equal(skipped.test, undefined);
+});
+
+it("knows whether the last practice problem posed in the chat was a speaking question, whatever its outcome", () => {
+  const target = [{ id: 3 }];
+  const speaking = speakingPose(1, speakingPayload(target));
+  const drill = dictoglossPose(2, dictoglossPayload(target));
+  const refused = [{ ...speakingPose(3, speakingPayload(target))[0]! }, { ...speakingPose(3, speakingPayload(target))[1]!, isError: true, details: null }];
+  const check = (messages: unknown[]) => lastProblemWasSpeaking(messages as LhMessage[]);
+  assert.equal(check([]), false, "no problem");
+  assert.equal(check([...speaking]), true, "open");
+  assert.equal(check([...speaking, speakingSubmit("k1", 1, { status: "answered" }, { result: speakingResult("x", []) }), ...speakingConclude(1)]), true, "answered");
+  assert.equal(check([...speaking, speakingSubmit("k1", 1, { status: "skipped" }), ...speakingConclude(1, "movedOn")]), true, "skipped");
+  assert.equal(check([...speaking, ...speakingConclude(1, "dismissed")]), true, "dismissed");
+  assert.equal(check([...speaking, ...speakingConclude(1), ...drill, ...dictoglossConclude(2)]), false, "another problem in between");
+  assert.equal(check([...drill, ...dictoglossConclude(2), ...speaking]), true);
+  assert.equal(check([...speaking, ...speakingConclude(1), ...drill, ...dictoglossConclude(2), ...refused]), false, "a pose the host refused was never posed");
+  assert.equal(lastQuestionWasSpeaking([...speaking] as unknown as LhMessage[]), false, "the lesson rule reads plugin questions only");
+});
+
+it("knows whether the last question posed in a lesson was a speaking question", () => {
+  const payload = speakingPayload([{ id: 3 }]);
+  const asked = lessonSpeakingPose("s1", payload);
+  const answered = lessonSpeakingReply("s1", { status: "answered" }, { result: speakingResult("x", []) });
+  assert.equal(lastQuestionWasSpeaking([asked] as unknown as LhMessage[]), true, "open");
+  assert.equal(lastQuestionWasSpeaking([asked, answered] as unknown as LhMessage[]), true, "answered");
+});
+
+it("a speaking answer with an unknown task is no evidence, and an answered one with no target tests no word", () => {
+  const unknown = renderAll([lessonSpeakingPose("s1", { task: "describe", target: [{ id: 3 }] }),
+    lessonSpeakingReply("s1", { status: "answered" }, { result: speakingResult("x", [{ word: "a", result: "not heard", lookedFor: "a" }]) })] as unknown as LhMessage[]);
+  assert.deepEqual([unknown[1]!.lines, unknown[1]!.test, unknown[1]!.spoken], [[], undefined, undefined]);
+  const noTarget = renderAll([lessonSpeakingPose("s1", { task: "translate" }),
+    lessonSpeakingReply("s1", { status: "answered" }, { result: speakingResult("Quiero", []) })] as unknown as LhMessage[]);
+  assert.deepEqual(noTarget[1]!.lines[0], "ANSWER [r-s1] to [s1] Quiero");
+  assert.deepEqual([noTarget[1]!.test?.form, noTarget[1]!.spoken, noTarget[1]!.codeObservations], ["say_translate", [], undefined]);
 });

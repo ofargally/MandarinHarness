@@ -9,6 +9,7 @@ import { definition, listeningInstructions, PROBE_TOOL, TEACH_TOOL } from "../..
 import { dialogueDefinition, dialogueInstructions } from "../../src/speech/dialogue-contract.ts";
 import { createElevenLabsProvider } from "../../src/speech/engine/elevenlabs.ts";
 import { SpeechError } from "../../src/speech/engine/limits.ts";
+import { createSettingsStore } from "../../src/speech/settings-store.ts";
 import type { ModelInfo, TtsProvider, VoiceRef } from "../../src/speech/engine/provider.ts";
 import { KEY, memoryCache } from "../harness.ts";
 
@@ -88,7 +89,7 @@ test("the type registers at activation; poses are refused and instructions withh
   const pose = () => validateQuestion!({ chatId: "c", variant: "probe", contractVersion: 1, input: { question: "?", payload: { audio: { text: "hola", language: "es" }, format: "recall", correctAnswer: "hi" } } } as never) ?? [];
   assert.match(pose()[0]!, /isn't set up/);
   const initial = await h.call("get-status");
-  assert.deepEqual(initial, { providers: [{ id: "elevenlabs", label: "ElevenLabs" }], provider: "elevenlabs", hasKey: false, voiceId: "", modelId: "eleven_flash_v2_5", ready: false, dialogue: DIALOGUE_DEFAULTS, voicesReadable: true });
+  assert.deepEqual(initial, { providers: [{ id: "elevenlabs", label: "ElevenLabs" }], provider: "elevenlabs", hasKey: false, voiceId: "", modelId: "eleven_flash_v2_5", ready: false, dialogue: DIALOGUE_DEFAULTS, voicesReadable: true, speakingQuestions: false, speakingReady: false, speakingAutoplay: true });
   await h.call("save-key", { apiKey: KEY });
   const listed = await h.call<{ models: ModelInfo[]; status: ListeningStatus }>("list-models");
   assert.deepEqual(listed.models, [other, flash]);
@@ -707,4 +708,60 @@ test("cleanup unregisters everything even when unregistering throws, and rethrow
     assert.deepEqual(calls, ["instructions", "dialogue", "question"], throwing.join());
     h.cleanup();
   }
+});
+
+test("\"Speaking questions\" is off by default, reads as off when missing or not a boolean, and saves at version 1", async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "lh-listening-backend-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  assert.equal(createSettingsStore(directory).settings().speakingQuestions, false, "a fresh store");
+  const today = { version: 1, provider: "elevenlabs", voiceId: "voice-1", modelId: flash.id, model: flash };
+  await fs.writeFile(path.join(directory, "settings.json"), JSON.stringify(today));
+  assert.equal(createSettingsStore(directory).settings().speakingQuestions, false, "a file without the setting");
+  await fs.writeFile(path.join(directory, "settings.json"), JSON.stringify({ ...today, speakingQuestions: "yes" }));
+  assert.equal(createSettingsStore(directory).settings().speakingQuestions, false, "not a boolean");
+  const h = await harness(t);
+  assert.equal((await h.call("get-status")).speakingQuestions, false);
+  assert.equal((await h.call("save-speech-settings", { speakingQuestions: true })).speakingQuestions, true);
+  const saved = JSON.parse(await fs.readFile(path.join(h.directory, "settings.json"), "utf8"));
+  assert.equal(saved.version, 1);
+  assert.equal(saved.speakingQuestions, true);
+  for (const bad of ["true", 1, null]) await assert.rejects(h.call("save-speech-settings", { speakingQuestions: bad }), { message: "Unknown \"Speaking questions\" value." });
+  const restarted = await harness(t, h.directory);
+  assert.equal((await restarted.call("get-status")).speakingQuestions, true);
+  h.cleanup(); restarted.cleanup();
+});
+
+test("\"Play both sentences after take 1\" is on by default, reads as on unless saved off, saves, and is refused when not a boolean", async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "lh-listening-backend-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  assert.equal(createSettingsStore(directory).settings().speakingAutoplay, true, "a fresh store");
+  const today = { version: 1, provider: "elevenlabs", voiceId: "voice-1", modelId: flash.id, model: flash };
+  await fs.writeFile(path.join(directory, "settings.json"), JSON.stringify(today));
+  assert.equal(createSettingsStore(directory).settings().speakingAutoplay, true, "a file without the setting");
+  await fs.writeFile(path.join(directory, "settings.json"), JSON.stringify({ ...today, speakingAutoplay: false }));
+  assert.equal(createSettingsStore(directory).settings().speakingAutoplay, false, "saved off");
+  for (const other of ["no", 0, null]) {
+    await fs.writeFile(path.join(directory, "settings.json"), JSON.stringify({ ...today, speakingAutoplay: other }));
+    assert.equal(createSettingsStore(directory).settings().speakingAutoplay, true, `any other value: ${String(other)}`);
+  }
+  const h = await harness(t);
+  assert.equal((await h.call("get-status")).speakingAutoplay, true);
+  assert.equal((await h.call("save-speech-settings", { speakingAutoplay: false })).speakingAutoplay, false);
+  const saved = JSON.parse(await fs.readFile(path.join(h.directory, "settings.json"), "utf8"));
+  assert.equal(saved.speakingAutoplay, false);
+  assert.equal((await h.call("save-speech-settings", { speakingQuestions: true })).speakingAutoplay, false, "another save keeps it");
+  for (const bad of ["false", 0, null]) await assert.rejects(h.call("save-speech-settings", { speakingAutoplay: bad }), { message: "Unknown \"Play both sentences after take 1\" value." });
+  const restarted = await harness(t, h.directory);
+  assert.equal((await restarted.call("get-status")).speakingAutoplay, false);
+  h.cleanup(); restarted.cleanup();
+});
+
+test("speaking is ready only while the switch is on and Listening is ready", async t => {
+  const h = await harness(t);
+  assert.equal((await h.call("save-speech-settings", { speakingQuestions: true })).speakingReady, false, "Listening is not ready");
+  assert.equal((await makeReady(h)).speakingReady, true);
+  assert.equal((await h.call("save-speech-settings", { speakingQuestions: false })).speakingReady, false, "switched off");
+  assert.equal((await h.call("save-speech-settings", { speakingQuestions: true })).speakingReady, true);
+  assert.equal((await h.call("remove-key")).speakingReady, false, "Listening stops being ready");
+  h.cleanup();
 });

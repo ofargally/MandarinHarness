@@ -76,6 +76,14 @@ unregister function. The definition contains:
   grant acceptance. Schemas follow the same bounded finite-JSON/local-reference policy
   as plugin questions. Neither validation nor schema admission coerces/trims the value.
 - Optional `processSubmission`, synchronous or awaited, returning **finite JSON**.
+- Optional `showThinking: boolean`, default `true`. With `false` the dock has no
+  **Your thinking** box, as for a question type with `showThinking: false`. The pose
+  saves `showThinking: false` in its contract (a default pose saves nothing new), so the
+  choice holds for that problem even if the type changes later. A submission to such a
+  problem may not carry thinking text or thinking images. The saved submission keeps
+  `thinking: ""`, and processing gets `thinking: ""`. Dictation goes to the editor's
+  optional `appendTranscript`. Without it the microphone stays visible and disabled,
+  as for a plugin question.
 
 Problem validation gets readonly `chatId`, `contractVersion`, and accepted common
 `input` including schema-inferred `input.payload`. Submission validation additionally
@@ -162,7 +170,7 @@ The required handle has `update`, `focus`, `dispose`; optional `handleKeyDown` a
 `appendTranscript` use the same editor-handle vocabulary as teaching questions.
 
 The native practice dock retains its statement, then inserts the plugin editor above
-**Your thinking**, with one **Submit** button. After acceptance the editor value stays
+**Your thinking** (left out when the type sets `showThinking: false`), with one **Submit** button. After acceptance the editor value stays
 for further revisions; only thinking unchanged since capture is cleared. The editor
 and draft survive collapse and a busy processing/continuation cycle. Stale async mounts,
 callbacks, registration replacements, and cleanup cannot mutate a successor generation.

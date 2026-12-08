@@ -31,6 +31,12 @@ export interface ListeningSettings {
   /** A voice per base language code. A language without one is spoken by the listening voice. Added
    * without a version change: a file without it reads as no language voices. */
   languageVoices?: Record<string, VoiceRef>;
+  /** "Speaking questions": the lesson teacher and the practice tutor may pose spoken-answer questions. Off unless
+   * saved on. */
+  speakingQuestions: boolean;
+  /** "Play both sentences after take 1": the speaking card plays the natural sentence, then take 1, by itself. On
+   * unless saved off. */
+  speakingAutoplay: boolean;
 }
 
 /** A key of `languageVoices`: a base language code, as the repository's languages list holds them. */
@@ -46,7 +52,7 @@ function readLanguageVoices(value: unknown): Record<string, VoiceRef> | undefine
 }
 
 const DEFAULT_DIALOGUE_SETTINGS: DialogueSettings = { modelId: "eleven_v4", voices: [], showQuestions: "start", pauseSeconds: LINE_PAUSE.default, showSpeaker: SHOW_SPEAKER_DEFAULT };
-export const DEFAULT_SETTINGS: ListeningSettings = { provider: "elevenlabs", voiceId: "", modelId: "eleven_flash_v2_5", dialogue: DEFAULT_DIALOGUE_SETTINGS };
+export const DEFAULT_SETTINGS: ListeningSettings = { provider: "elevenlabs", voiceId: "", modelId: "eleven_flash_v2_5", dialogue: DEFAULT_DIALOGUE_SETTINGS, speakingQuestions: false, speakingAutoplay: true };
 
 const MAX_LABELS = 20;
 const MAX_LABEL_LENGTH = 200;
@@ -107,6 +113,8 @@ function readSettings(value: unknown): ListeningSettings {
     modelId: typeof value.modelId === "string" && value.modelId ? value.modelId : DEFAULT_SETTINGS.modelId,
     // A v0.1.0 file has no dialogue settings; it loads with the defaults.
     dialogue: readDialogue(value.dialogue),
+    speakingQuestions: value.speakingQuestions === true,
+    speakingAutoplay: value.speakingAutoplay !== false,
   };
   const voice = readVoiceRef(value.voice);
   if (voice && voice.voiceId === settings.voiceId) settings.voice = voice;

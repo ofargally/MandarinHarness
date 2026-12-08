@@ -22,7 +22,8 @@ after(() => {
 
 const flush = async () => { for (let i = 0; i < 10; i++) await new Promise(resolve => setImmediate(resolve)); };
 const untested = (forms: string[]) => forms.map(form => ({ form, state: "not_tested" }));
-const bars = { written: { steps: untested(["read_pick", "write_cued", "write_free", "own_sentence"]), tested: false, openMiss: false }, heard: { steps: untested(["hear_pick", "hear_type"]), tested: false, openMiss: false } };
+const bars = { written: { steps: untested(["read_pick", "write_cued", "write_free", "own_sentence"]), tested: false, openMiss: false }, heard: { steps: untested(["hear_pick", "hear_type"]), tested: false, openMiss: false },
+	spoken: { steps: untested(["say_read", "say_repeat", "say_translate", "say_reply", "say_own"]), tested: false, openMiss: false } };
 const item = { id: 7, language: "es", kind: "word", form: "casa", meaning: "house", level: null,
 	observation_count: 1, last_seen: null, due: null, dueState: null, last_review: null, said_unknown: false,
 	dueNow: false, bars, spellings: ["casas"], pronunciations: [], pronunciationsFetchedAt: null, pronunciationsStale: false };
@@ -34,7 +35,8 @@ const observation = { id: 3, modality: "wrote", task: "free_recall", help: "none
 const step = (form: string) => ({ form, passed: false, passedAt: null, openMiss: null, helpedAt: null, state: "not_tested", missedAt: null, wasReliable: false, counted: { answers: 0, days: 0, types: [] } });
 const ladder = { written: { hardest: null, filled: 0, tested: false, openMiss: false, steps: ["read_pick", "write_cued", "write_free", "own_sentence"].map(step) },
 	heard: { hardest: null, filled: 0, tested: false, openMiss: false, steps: ["hear_pick", "hear_type"].map(step) },
-	next_test: { modality: "wrote", task: "cued_recall", form: "write_cued" }, next_heard: { modality: "heard", task: "cued_recall", form: "hear_type" }, unprompted: 0 };
+	spoken: { hardest: null, filled: 0, tested: false, openMiss: false, steps: ["say_read", "say_repeat", "say_translate", "say_reply", "say_own"].map(step) },
+	next_test: { modality: "wrote", task: "cued_recall", form: "write_cued" }, next_heard: { modality: "heard", task: "cued_recall", form: "hear_type" }, next_spoken: { form: "say_translate" }, unprompted: 0 };
 const detail = { item, aliases: ["casas", "Casa"], schedule: null, assessments: [], observations: [observation], ladder, unprompted: 0, claims: [],
 	pronunciations: [], pronunciationsFetchedAt: null, pronunciationsStale: false, said_unknown: false, dueNow: false, extractorPinned: true };
 const noop = () => () => {};

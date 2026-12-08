@@ -12,6 +12,15 @@ test("on-screen texts send the learner to Text-to-speech settings, not to Listen
   for (const file of ["speech/engine/elevenlabs.ts", "speech/engine/service.ts"]) assert.match(read(file), /Text-to-speech settings/, file);
 });
 
+test("speaking texts name Text-to-speech, never Speech settings or Listening settings", () => {
+  for (const file of ["speech/speaking-contract.ts", "speech/speaking-card.ts", "speech/speaking-editor.ts", "speech/speaking-answered.ts", "speech/speaking-practice-card.ts", "speech/speaking-marks.ts", "speech/speaking-text.ts", "speech/speaking-model.ts", "speech/speaking-player.ts", "speech/speaking-compare.ts", "speech/speaking-takes.ts", "speech/speaking-backend.ts", "speech/speaking-checks.ts", "speech/recorder.ts", "speech/engine/transcriber.ts", "repository/page/words-text.ts"]) {
+    const source = read(file);
+    assert.doesNotMatch(source, /Speech settings|(?<![-\w])speech isn't set up|Listening settings/, file);
+  }
+  assert.match(read("speech/speaking-contract.ts"), /Text-to-speech isn't set up/);
+  assert.match(read("repository/page/words-text.ts"), /Speaking questions on in Text-to-speech settings/);
+});
+
 test("the settings page has a Text-to-speech and a Language repository section; the intro names Language Learning", () => {
   const main = read("main.ts");
   assert.match(main, /"Text-to-speech"/);

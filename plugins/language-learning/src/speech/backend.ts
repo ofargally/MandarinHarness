@@ -6,10 +6,14 @@ import { DRILL_AUDIO_MAX, DRILL_DIALOGUE_UNAVAILABLE, DRILL_TOOL, HEAR_DRILL_UNA
 import { LINE_PAUSE, MAX_DIALOGUE_VOICES, readLinePause, SHOW_QUESTIONS, voiceIdProblem, type ShowQuestions } from "./settings-shape.ts";
 import { createSettingsStore, isBaseCode, isRecord, readVoiceRef, type ListeningSettings } from "./settings-store.ts";
 import { createSpeechCache, type SpeechCache } from "./engine/cache.ts";
-import { createElevenLabsProvider } from "./engine/elevenlabs.ts";
+import { createElevenLabsProvider, createElevenLabsTranscriber } from "./engine/elevenlabs.ts";
 import { codePointLength, dialogueLimit, SpeechError } from "./engine/limits.ts";
 import { baseLanguage, chooseModel, type ModelInfo, type TtsProvider, type VoiceRef } from "./engine/provider.ts";
 import { createDialogueService, createGenerationRunner, createSpeechService } from "./engine/service.ts";
+import type { SpeechToTextProvider } from "./engine/transcriber.ts";
+import { speakingInstructions } from "./speaking-contract.ts";
+import { speakingBackend } from "./speaking-backend.ts";
+import type { RepositoryConnection } from "../repository/backend.ts";
 import { learnerVoice, maxSceneSpeakers, noLearnerVoiceRefusal, sceneCastProblems, sceneInstructions, speakerVoices, type ScenePayload } from "../repository/questions/correction-scene.ts";
 import { languageKind } from "../repository/sessions/kinds.ts";
 import { engineProblems } from "./dialogue-contract.ts";
@@ -44,6 +48,12 @@ export interface ListeningStatus {
   voicesReadable: boolean;
   /** Shown on the settings page until each unreadable, reset file is saved again. */
   notice?: string;
+  /** The "Speaking questions" switch. */
+  speakingQuestions: boolean;
+  /** The switch is on, listening questions are ready and the provider can write down speech. */
+  speakingReady: boolean;
+  /** "Play both sentences after take 1". */
+  speakingAutoplay: boolean;
 }
 
 function record(input: unknown): Record<string, unknown> {
@@ -62,14 +72,21 @@ export interface SessionKindScope {
 
 export interface ListeningBackendOptions {
   providers?: TtsProvider[];
+  /** Speech-to-text for speaking takes, matched to the speech provider by id. */
+  transcribers?: SpeechToTextProvider[];
   cache?: SpeechCache;
   /** Without a scope, questions and instructions apply in every session kind. With one, only in its kinds, and
    * nowhere while it lists none. */
   sessionKinds?: SessionKindScope;
   /** The problems with a pose's declared `target`, for the chat it is posed in. Without it, only the schema checks it. */
   targetProblems?(chatId: string, target: unknown): string[];
+  /** A speaking question's declared `target`, as the words a take is checked for. Without it, no target is checked. */
+  targetWords?(chatId: string, target: unknown): { word: string; keys: string[] }[];
   /** Receives what the speech part offers the plugin's other part. */
   connect?(speech: SpeechConnection): void;
+  /** Adds a practice problem type through the repository, for its practice kinds; returns its removal. Without it, the
+   * practice speaking question is not offered. */
+  registerPracticeProblem?: RepositoryConnection["registerPracticeProblem"];
 }
 
 /** The checks of a drill's audio against the current speech settings. */
@@ -80,6 +97,10 @@ export interface SpeechConnection {
   dialogueProblems(dialogue: DrillDialogue): string[];
   /** Whether a hear drill with one voice can be posed now in this language: Text-to-speech is set up with a voice model that speaks it. */
   ready(language: string): boolean;
+  /** Whether a speaking question can be posed now in this language: the "Speaking questions" switch is on,
+   * Text-to-speech is set up with a speech-to-text service for its provider, and the text-to-speech voice model speaks
+   * the language. */
+  speakingReady(language: string): boolean;
   /** A correction scene's speakers and lines against the dialogue voices. While they are not set up, the scene is
    * text only and its voices are not checked. */
   sceneProblems(payload: ScenePayload): string[];
@@ -109,33 +130,39 @@ type KindFilter = { sessionKinds?: SessionKindId[] };
 
 const filterKey = (filter: KindFilter) => JSON.stringify(filter.sessionKinds ?? null);
 
-/** Whether the saved settings are Ready for listening questions, and for dialogues. */
-function readiness(providers: Map<string, TtsProvider>, store: SettingsStore) {
+/** Whether the saved settings are Ready for listening questions, for dialogues, and for speaking questions. */
+function readiness(providers: Map<string, TtsProvider>, transcribers: Map<string, SpeechToTextProvider>, store: SettingsStore) {
+  const isReady = (settings: ListeningSettings) => {
+    const provider = providers.get(settings.provider);
+    return provider !== undefined && provider.isReady(settings, store.hasKey(provider.id));
+  };
   return {
     providerFor(settings: ListeningSettings) {
       const provider = providers.get(settings.provider);
       if (!provider) throw new Error(`Unknown speech provider "${settings.provider}".`);
       return provider;
     },
-    isReady(settings: ListeningSettings) {
-      const provider = providers.get(settings.provider);
-      return provider !== undefined && provider.isReady(settings, store.hasKey(provider.id));
-    },
+    isReady,
     isDialogueReady(settings: ListeningSettings) {
       const provider = providers.get(settings.provider);
       const { model, modelId, voices } = settings.dialogue;
       return provider !== undefined && store.hasKey(provider.id) && model?.id === modelId && provider.isDialogueModel(model) && voices.length >= 2;
     },
+    isSpeakingReady: (settings: ListeningSettings) => settings.speakingQuestions && isReady(settings) && transcribers.has(settings.provider),
   };
 }
 type Readiness = ReturnType<typeof readiness>;
 
 /** The checks the repository part runs on its own spoken texts, against the current speech settings. */
-function speechConnection(store: SettingsStore, { isReady, isDialogueReady }: Readiness): SpeechConnection {
+function speechConnection(store: SettingsStore, { isReady, isDialogueReady, isSpeakingReady }: Readiness): SpeechConnection {
   return {
     ready(language) {
       const settings = store.settings();
       return isReady(settings) && !!settings.model && speaks(settings.model, language);
+    },
+    speakingReady(language) {
+      const settings = store.settings();
+      return isSpeakingReady(settings) && !!settings.model && speaks(settings.model, language);
     },
     audioProblems(audio, as = { field: "audio", unavailable: HEAR_DRILL_UNAVAILABLE }) {
       const settings = store.settings();
@@ -324,7 +351,7 @@ function voiceCatalog(deps: { store: SettingsStore; providerFor: Readiness["prov
   };
 }
 
-const SETTING_FIELDS = ["provider", "voiceId", "modelId", "dialogueModelId", "showQuestions", "pauseSeconds", "showSpeaker"];
+const SETTING_FIELDS = ["provider", "voiceId", "modelId", "dialogueModelId", "showQuestions", "pauseSeconds", "showSpeaker", "speakingQuestions", "speakingAutoplay"];
 
 /** The settings after a save from the settings page. Each field is checked; a model must come from the provider's last
  * live list (`listedModels`). */
@@ -371,6 +398,14 @@ function patchedSettings(current: ListeningSettings, input: unknown, deps: { pro
     if (typeof patch.showSpeaker !== "boolean") throw new Error("Unknown \"Show who's speaking\" value.");
     next.dialogue.showSpeaker = patch.showSpeaker;
   }
+  if (patch.speakingQuestions !== undefined) {
+    if (typeof patch.speakingQuestions !== "boolean") throw new Error("Unknown \"Speaking questions\" value.");
+    next.speakingQuestions = patch.speakingQuestions;
+  }
+  if (patch.speakingAutoplay !== undefined) {
+    if (typeof patch.speakingAutoplay !== "boolean") throw new Error("Unknown \"Play both sentences after take 1\" value.");
+    next.speakingAutoplay = patch.speakingAutoplay;
+  }
   return next;
 }
 
@@ -386,6 +421,7 @@ function runAll(cleanups: (() => void)[]): void {
 
 export function activate(ctx: PluginBackendContext, options: ListeningBackendOptions = {}): () => void {
   const providers = new Map((options.providers ?? [createElevenLabsProvider()]).map(provider => [provider.id, provider]));
+  const transcribers = new Map((options.transcribers ?? [createElevenLabsTranscriber()]).map(transcriber => [transcriber.id, transcriber]));
   const store = createSettingsStore(ctx.dataDirectory);
   const cache = options.cache ?? createSpeechCache({ directory: path.join(ctx.dataDirectory, "cache", "speech") });
   let disposed = false;
@@ -397,8 +433,8 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
   else ctx.signal.addEventListener("abort", end, { once: true });
   const lifetime = ended.signal;
   const assertActive = () => { if (lifetime.aborted) throw lifetime.reason; };
-  const ready = readiness(providers, store);
-  const { providerFor, isReady, isDialogueReady } = ready;
+  const ready = readiness(providers, transcribers, store);
+  const { providerFor, isReady, isDialogueReady, isSpeakingReady } = ready;
   const status = (): ListeningStatus => {
     const settings = store.settings();
     return {
@@ -422,6 +458,9 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
       ...(settings.languageVoices ? { languageVoices: settings.languageVoices } : {}),
       voicesReadable: catalog.voicesReadable(),
       ...(store.notice ? { notice: store.notice } : {}),
+      speakingQuestions: settings.speakingQuestions,
+      speakingReady: isSpeakingReady(settings),
+      speakingAutoplay: settings.speakingAutoplay,
     };
   };
 
@@ -479,17 +518,22 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
 
   options.connect?.(speechConnection(store, ready));
 
-  /** The correction scene is the teacher's in the lesson kinds only. */
-  const lessonFilter = (): KindFilter | null => {
-    const kinds = scope?.current().filter(kind => languageKind(ctx.manifest.id, kind)?.shape === "lesson") ?? [];
+  /** The language kinds of one shape: the lesson kinds or the practice kinds. */
+  const shapeFilter = (shape: "lesson" | "practice") => (): KindFilter | null => {
+    const kinds = scope?.current().filter(kind => languageKind(ctx.manifest.id, kind)?.shape === shape) ?? [];
     return kinds.length ? { sessionKinds: kinds } : null;
   };
+  /** The correction scene is the teacher's in the lesson kinds only. */
+  const lessonFilter = shapeFilter("lesson");
   const listeningSlot = instructionSlot(ctx, ["prober", "teacher"], kindFilter);
   const dialogueSlot = instructionSlot(ctx, ["prober", "teacher"], kindFilter);
   // The practice agent of the language kinds poses hear drills; it learns the voice model and dialogue voices here.
   const drillSlot = instructionSlot(ctx, ["practice"], kindFilter);
   // The scene voices, for the teacher of the lesson kinds, while dialogue voices are set up.
   const sceneSlot = instructionSlot(ctx, ["teacher"], lessonFilter);
+  // The speaking notes, one for the teacher of the lesson kinds and one for the practice tutor of the practice kinds.
+  const speakingSlot = instructionSlot(ctx, ["teacher"], lessonFilter);
+  const practiceSpeakingSlot = instructionSlot(ctx, ["practice"], shapeFilter("practice"));
   /** Changes apply from the next turn. */
   const syncInstructions = () => {
     if (disposed) return;
@@ -499,6 +543,8 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
     dialogueSlot.sync(dialogues ? dialogueInstructions(dialogues.model!, dialogues.voices) : undefined);
     drillSlot.sync(scope && isReady(settings) && settings.model ? drillAudioInstructions(settings.model, dialogues?.voices, dialogues?.model ?? settings.model) : undefined);
     sceneSlot.sync(dialogues ? sceneInstructions(dialogues.model!, dialogues.voices, settings.voiceId) : undefined);
+    speakingSlot.sync(isSpeakingReady(settings) && settings.model ? speakingInstructions(settings.model) : undefined);
+    practiceSpeakingSlot.sync(isSpeakingReady(settings) && settings.model ? speakingInstructions(settings.model, "practice") : undefined);
   };
 
   // One generation limit covers listening and dialogue audio together.
@@ -519,7 +565,14 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
     key: provider => store.key(provider),
   });
 
-  const changed = () => { syncInstructions(); const next = status(); ctx.events.emit("status-changed", next); return next; };
+  const speaking = speakingBackend(ctx, {
+    store, transcribers, isSpeakingReady, targetProblems,
+    ...(options.targetWords ? { targetWords: options.targetWords } : {}),
+    ...(options.registerPracticeProblem ? { registerPracticeProblem: options.registerPracticeProblem } : {}),
+    lessonFilter, filterKey, lifetime, assertActive, disposed: () => disposed,
+  });
+
+  const changed = () => { speaking.sync(); syncInstructions(); const next = status(); ctx.events.emit("status-changed", next); return next; };
   const catalog = voiceCatalog({ store, providerFor, lifetime, assertActive, changed });
 
   /** Only readable speech errors reach the learner; everything else stays generic. */
@@ -550,7 +603,11 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
     }),
     ctx.handle("save-speech-settings", input => {
       assertActive();
-      store.saveSettings(patchedSettings(store.settings(), input, { providers, providerFor, listedModels: catalog.listedModels }));
+      const current = store.settings();
+      const next = patchedSettings(current, input, { providers, providerFor, listedModels: catalog.listedModels });
+      store.saveSettings(next);
+      // Turning speaking off deletes the takes still held, once the switch is saved off.
+      if (current.speakingQuestions && !next.speakingQuestions) speaking.clearTakes();
       return changed();
     }),
     ctx.handle("list-models", () => { assertActive(); return catalog.listModels(); }),
@@ -585,6 +642,7 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
       store.saveSettings(next);
       return changed();
     }),
+    ...speaking.handlers,
     ctx.handle("synthesize", async input => {
       assertActive();
       try {
@@ -594,8 +652,9 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
     }),
   ];
 
+  speaking.sync();
   syncInstructions();
-  const unsubscribeScope = scope?.subscribe(() => { if (disposed) return; syncQuestions(); syncInstructions(); });
+  const unsubscribeScope = scope?.subscribe(() => { if (disposed) return; syncQuestions(); speaking.sync(); syncInstructions(); });
   return () => {
     if (disposed) return;
     disposed = true;
@@ -604,7 +663,9 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
     unsubscribeScope?.();
     for (const unregister of handlers) unregister();
     runAll([
-      listeningSlot.dispose, dialogueSlot.dispose, drillSlot.dispose, sceneSlot.dispose,
+      speaking.stopEvents, speaking.clearTakes,
+      listeningSlot.dispose, dialogueSlot.dispose, drillSlot.dispose, sceneSlot.dispose, speakingSlot.dispose, practiceSpeakingSlot.dispose,
+      speaking.unregisterLesson, speaking.unregisterPractice,
       () => { const last = questions; questions = undefined; last?.off(); },
     ]);
   };

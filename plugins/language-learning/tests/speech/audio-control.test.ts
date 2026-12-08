@@ -474,3 +474,16 @@ test("a new take replaces only a kept clip: a card whose clip was let go asks ag
   assert.equal(await open("never-open"), take, "the kept clip is now the new take");
   assert.deepEqual(asked, ["never-open"]);
 });
+
+test("the page keeps \"Play both sentences after take 1\" from the speech status and its changes, on until known", async () => {
+  const { createDisplaySettings } = await import("../../src/speech/main.ts");
+  let listener: ((event: { topic: string; data?: unknown }) => void) | undefined;
+  const ctx = { call: async () => ({ speakingAutoplay: false, dialogue: {} }), onNotification: (next: typeof listener) => { listener = next; return () => {}; } };
+  const display = createDisplaySettings(ctx as never);
+  assert.equal(display.speakingAutoplay(), true, "on until known");
+  await flush();
+  assert.equal(display.speakingAutoplay(), false, "as saved");
+  listener!({ topic: "status-changed", data: { speakingAutoplay: true, dialogue: {} } });
+  assert.equal(display.speakingAutoplay(), true, "a change applies");
+  display.dispose();
+});

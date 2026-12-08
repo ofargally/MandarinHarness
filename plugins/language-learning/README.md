@@ -2,7 +2,7 @@
 
 Language Learning is one plugin with two parts:
 
-- **Text-to-speech** (`src/speech/`): listening and dialogue questions. Read [src/speech/README.md](src/speech/README.md).
+- **Text-to-speech** (`src/speech/`): listening, dialogue and speaking questions. Read [src/speech/README.md](src/speech/README.md).
 - **Language repository** (`src/repository/`): language sessions that record the words and phrases a learner shows. It also holds the typed task, the lesson summary card, the practice drills and the word page on Home. Read [src/repository/README.md](src/repository/README.md).
 
 Which languages are supported, and how each one is handled: `docs/language-support.md` in the repository.

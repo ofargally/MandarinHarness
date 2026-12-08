@@ -20,11 +20,25 @@ const LANGUAGE_VOICE_TEXT = {
 /** Which voice speaks the learner's line in a correction scene. */
 export const SCENE_VOICE_HINT = "Correction scenes speak your own line in a voice no speaker in the scene uses. With three or more voices, the last one in this list is kept for your line in correction scenes. With two, your line takes the one the scene leaves free, or your listening voice.";
 
+/** The "Speaking questions" section's texts. */
+const SPEAKING_TEXT = {
+  title: "Speaking questions",
+  hint: "You say a sentence out loud, and the card compares it with a natural one.",
+  label: "Speaking questions",
+  off: "Off: the agent won't pose speaking questions.",
+  ready: "Ready: the agent can pose speaking questions in lessons and practice.",
+  notReady: "Not ready: Listening questions must be ready first. The agent won't pose speaking questions until then.",
+  autoplayLabel: "Play both sentences after take 1",
+  autoplayHint: "After your first take, the card plays the natural sentence and then your take. Off: nothing plays until you press Play.",
+} as const;
+/** Beside the speaking switch: where recordings go and when they are deleted. */
+const SPEAKING_PRIVACY = "Recordings are sent to ElevenLabs to be written down. They are deleted from this computer when the card is answered. What was heard in take 1 is saved with the chat.";
+
 const message = (error: unknown) => error instanceof Error && error.message ? error.message : "Something went wrong. Try again.";
 
 /**
  * Provider · API key (masked, never read back) · Listening questions (model, voice) · Voice per language ·
- * Dialogue questions (model, voices, show questions), plus notes.
+ * Dialogue questions (model, voices, show questions) · Speaking questions (switch), plus notes.
  * The host stores nothing; every change goes through the backend and is published after it saves.
  */
 export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, ctx: Ctx): () => void {
@@ -76,11 +90,20 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
     element(document, "p", "lh-listening-settings__hint", `Dialogues use up to ${MAX_DIALOGUE_VOICES} voices. ElevenLabs allows up to 10, but more than ${MAX_DIALOGUE_VOICES} voices is hard to follow.`),
     element(document, "p", "lh-listening-settings__hint", "To use a voice from the ElevenLabs Voice Library, paste its Voice ID. Free ElevenLabs plans can't use Voice Library voices through the API."),
     showQuestionsSlot, dialogueReadiness);
+  const speakingSection = element(document, "section", "lh-listening-section");
+  speakingSection.dataset.testid = "listening-settings-speaking";
+  const speakingReadiness = element(document, "p", "lh-listening-settings__readiness");
+  speakingReadiness.setAttribute("role", "status");
+  const speakingSlot = element(document, "div", "");
+  speakingSection.append(
+    element(document, "h3", "lh-listening-section__title", SPEAKING_TEXT.title),
+    element(document, "p", "lh-listening-settings__hint", SPEAKING_TEXT.hint),
+    speakingSlot, speakingReadiness);
   const error = element(document, "p", "lh-listening-settings__error");
   error.setAttribute("role", "alert");
   const cacheNote = element(document, "p", "lh-listening-settings__note",
     `Generated audio is cached on this computer, up to ${SPEECH_CACHE_MAX_BYTES / (1024 * 1024)} MiB; the oldest clips are removed first. Spoken text is sent to the provider only when its audio is not cached yet. Audio generation and replay limits are described in the plugin README.`);
-  root.append(notice, providerSlot, keyBlock, listeningSection, languageSection, dialogueSection, error, cacheNote);
+  root.append(notice, providerSlot, keyBlock, listeningSection, languageSection, dialogueSection, speakingSection, error, cacheNote);
   container.append(root);
 
   // API key: a password field that is only ever written, never filled from the backend.
@@ -102,7 +125,7 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
   keyRow.append(keyInput, saveKey, removeKey);
   const keyHint = element(document, "p", "lh-listening-settings__hint", "Stored only on this computer, in the Language Learning plugin's data folder. It is never shown again; to change it, save a new one.");
   // Restricted ElevenLabs keys need one permission per kind of call the plugin makes.
-  const keyPermissions = element(document, "p", "lh-listening-settings__hint", "When you create the key in ElevenLabs, allow \"Text to Speech\", \"Models: Read\" and \"Voices: Read\". The voice lists need \"Voices: Read\"; everything else works without it.");
+  const keyPermissions = element(document, "p", "lh-listening-settings__hint", "When you create the key in ElevenLabs, allow \"Text to Speech\", \"Speech to Text\", \"Models: Read\" and \"Voices: Read\". The voice lists need \"Voices: Read\" and speaking questions need \"Speech to Text\"; everything else works without them.");
   keyBlock.append(keyLabel, keyRow, keyPermissions, keyHint);
 
   let status: ListeningStatus | undefined;
@@ -117,6 +140,7 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
   let addVoiceRows: PluginWidgetHandle<PluginSettingsSchema> | undefined;
   let showQuestionsRows: PluginWidgetHandle<PluginSettingsSchema> | undefined;
   let languageRows: PluginWidgetHandle<PluginSettingsSchema> | undefined;
+  let speakingRows: PluginWidgetHandle<PluginSettingsSchema> | undefined;
   /** The repository's languages list, read from its settings; undefined until read. */
   let languages: string[] | undefined;
   let busy = false;
@@ -258,6 +282,17 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
       onChange: async value => { await save({ showSpeaker: value }); },
     }],
   });
+  const speakingSchema = (current: ListeningStatus): PluginSettingsSchema => ({
+    rows: [{
+      key: "speakingQuestions", type: "toggle", label: SPEAKING_TEXT.label, value: current.speakingQuestions,
+      description: SPEAKING_PRIVACY,
+      onChange: async value => { await save({ speakingQuestions: value }); },
+    }, {
+      key: "speakingAutoplay", type: "toggle", label: SPEAKING_TEXT.autoplayLabel, value: current.speakingAutoplay,
+      description: SPEAKING_TEXT.autoplayHint,
+      onChange: async value => { await save({ speakingAutoplay: value }); },
+    }],
+  });
   const renderVoices = (current: ListeningStatus) => {
     voicesList.replaceChildren();
     if (current.dialogue.voices.length === 0) voicesList.append(element(document, "li", "lh-listening-voices__empty", "No voices yet."));
@@ -286,6 +321,8 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
       ? `Ready: the agent can pose dialogue questions with ${dialogue.model?.label ?? dialogue.modelId} and ${dialogue.voices.length} voices.`
       : `Not ready: ${missing([!status.hasKey && "an API key", dialogue.model?.id !== dialogue.modelId && "an Eleven v3 or v4 model", voicesNeeded === 2 && "two voices", voicesNeeded === 1 && "one more voice"])} still needed. The agent won't pose dialogue questions until then.`;
     dialogueReadiness.dataset.ready = String(dialogue.ready);
+    speakingReadiness.textContent = !status.speakingQuestions ? SPEAKING_TEXT.off : status.speakingReady ? SPEAKING_TEXT.ready : SPEAKING_TEXT.notReady;
+    speakingReadiness.dataset.ready = String(status.speakingReady);
     notice.textContent = status.notice ?? "";
     keyName.textContent = `${providerLabel()} API key`;
     keyPermissions.hidden = status.provider !== "elevenlabs";
@@ -307,6 +344,7 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
     renderVoices(status);
     addVoiceRows = mount(addVoiceRows, addVoiceSlot, addVoiceSchema(status));
     showQuestionsRows = mount(showQuestionsRows, showQuestionsSlot, showQuestionsSchema(status));
+    speakingRows = mount(speakingRows, speakingSlot, speakingSchema(status));
   };
   const apply = (next: ListeningStatus) => {
     if (signal.aborted) return;
