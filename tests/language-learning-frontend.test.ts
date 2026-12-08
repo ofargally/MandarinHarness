@@ -35,7 +35,7 @@ const noop = () => () => {};
 const makeCtx = (overrides: Record<string, unknown> = {}) => ({
 	signal: new AbortController().signal, cleanup() {},
 	registerSettings: noop, registerQuestionRenderer: noop, registerProblemRenderer: noop, registerToolRenderer: noop,
-	registerRecordView: noop, registerSelectionAction: noop, registerAction: noop, placeAction: noop,
+	registerRecordView: noop, registerSelectionAction: noop, registerAction: noop, placeAction: noop, registerSubmissionInterceptor: noop,
 	refreshActions() {}, app: { openSettings() {}, openSession() {} },
 	async call(op: string) { return defaultCall(op); },
 	ui: defaultUi,
@@ -78,8 +78,8 @@ test("one frontend activation registers both parts once, with one settings page 
 	await flush();
 
 	assert.equal(settingsMounts.length, 1, "one settings page");
-	assert.equal(live.get("question renderer"), 4, "the two Listening types, the typed task and the correction scene");
-	assert.equal(live.get("problem renderer"), 4, "the drill, story relay, hinge reading and dictogloss");
+	assert.equal(live.get("question renderer"), 5, "the two Listening types, the typed task, the correction scene and the speaking question");
+	assert.equal(live.get("problem renderer"), 5, "the drill, story relay, hinge reading, dictogloss and the speaking question");
 	assert.equal(live.get("tool renderer"), 1, "the lesson summary card");
 	assert.equal(live.get("record view"), 1);
 	assert.equal(live.get("selection action"), 1);
@@ -100,6 +100,33 @@ test("one frontend activation registers both parts once, with one settings page 
 	for (const fn of cleanups.reverse()) fn();
 	host.abort();
 	for (const [kind, count] of live) assert.equal(count, 0, `${kind} released`);
+});
+
+test("the check before a speaking send is registered while Speaking questions are on, and released when they are turned off and on cleanup", async () => {
+	const { activate } = await import("../plugins/language-learning/src/main.ts");
+	const interceptors = new Set<{ id: string }>();
+	const listeners = new Set<(event: { topic: string; data?: unknown }) => void>();
+	const cleanups: (() => void)[] = [];
+	const status = (speakingQuestions: boolean) => ({ ...speechStatus, speakingQuestions });
+	const ctx = makeCtx({
+		manifest: { id: "language-learning" },
+		cleanup(fn: () => void) { cleanups.push(fn); },
+		registerSubmissionInterceptor(definition: { id: string }) { interceptors.add(definition); return () => { interceptors.delete(definition); }; },
+		async call(op: string) { return op === "get-status" ? status(true) : defaultCall(op); },
+		onNotification(listener: (event: { topic: string; data?: unknown }) => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+	});
+	await activate(ctx as never);
+	await flush();
+	assert.deepEqual([...interceptors].map(definition => definition.id), ["speaking-takes"], "on: registered once");
+	const notify = (data: unknown) => { for (const listener of [...listeners]) listener({ topic: "status-changed", data }); };
+	notify(status(false));
+	assert.equal(interceptors.size, 0, "off: released");
+	notify(status(true));
+	notify(status(true));
+	assert.equal(interceptors.size, 1, "on again: registered once");
+	for (const fn of cleanups.reverse()) fn();
+	assert.equal(interceptors.size, 0, "released on cleanup");
+	assert.equal(listeners.size, 0, "no listener left");
 });
 
 test("the drill editor shows options or a text box, plays hear drills, and never shows the spoken text before the drill concludes", async () => {

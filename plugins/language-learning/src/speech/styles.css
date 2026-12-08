@@ -438,3 +438,121 @@ label.lh-listening-option:has(input:disabled) { cursor: default; opacity: 0.7; }
 .lh-dictogloss__word { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.625rem; padding: 0.3rem 0.5rem; border: 1px solid var(--border, #434343); border-radius: 0.375rem; min-width: 0; }
 .lh-dictogloss__wordline { overflow-wrap: anywhere; }
 .lh-dictogloss__word .lh-result-later { flex-basis: 100%; margin: 0; }
+
+/* The speaking card. Host tokens with fallbacks keep it right in light and dark; the two row
+   colours have a darker shade in the light theme (the host's `.light` class on <html>), as the dialogue speakers do. */
+.lh-speaking, .lh-speaking-editor { --lh-speaking-natural: #60a5fa; --lh-speaking-heard: #f59e0b; min-width: 0; }
+.light .lh-speaking, .light .lh-speaking-editor { --lh-speaking-natural: #2563eb; --lh-speaking-heard: #b45309; }
+.lh-speaking__head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 0.375rem; }
+.lh-speaking__tag { padding: 0 0.375rem; border: 1px solid var(--border, #434343); border-radius: 0.25rem; color: var(--foreground, #e6e6e6); font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; }
+.lh-speaking__prompt { margin-bottom: 0.5rem; font-weight: 500; }
+.lh-speaking__cue { margin: 0 0 0.625rem; min-width: 0; }
+.lh-speaking__sentence, .lh-speaking__line { margin: 0; font-size: 1.0625rem; line-height: 1.35; overflow-wrap: anywhere; }
+.lh-speaking__sentence:lang(zh), .lh-speaking__sentence:lang(ja), .lh-speaking__line:lang(zh), .lh-speaking__line:lang(ja) { font-size: 1.1875rem; }
+.lh-speaking__meaning { margin: 0.125rem 0 0; color: var(--muted-foreground, #8d8d8d); font-size: 0.875rem; overflow-wrap: anywhere; }
+.lh-speaking__big { margin: 0; font-size: 1.1875rem; font-weight: 600; overflow-wrap: anywhere; }
+.lh-speaking__label { color: var(--muted-foreground, #8d8d8d); font-size: 11px; font-weight: 500; letter-spacing: 0.05em; text-transform: uppercase; }
+.lh-speaking__listen, .lh-speaking__speaker { display: grid; gap: 0.375rem; padding: 0.5rem 0.625rem; border: 1px solid var(--border, #434343); border-radius: 0.5rem; min-width: 0; }
+.lh-speaking__word { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.625rem; }
+.lh-speaking__word-text { font-size: 1.5rem; font-weight: 600; overflow-wrap: anywhere; }
+.lh-speaking__word-pronunciation, .lh-speaking__word-meaning { color: var(--muted-foreground, #8d8d8d); font-size: 0.8125rem; }
+
+/* Sentences: each unit in a span; a marked unit underlined in the warning colour; the unit being spoken lit. */
+.lh-speaking-sent { display: block; margin: 0; font-size: 1.0625rem; line-height: 1.8; overflow-wrap: anywhere; }
+.lh-speaking-sent:lang(zh), .lh-speaking-sent:lang(ja) { font-size: 1.1875rem; }
+.lh-speaking-unit { padding: 1px 2px; border-radius: 0.25rem; border-bottom: 2px solid transparent; }
+.lh-speaking-unit[data-differs="true"] { background: color-mix(in srgb, var(--lh-warning, #f59e0b) 16%, transparent); border-bottom-color: var(--lh-warning, #f59e0b); }
+.lh-speaking-unit[data-gap="true"] { display: inline-flex; flex-direction: column; align-items: center; vertical-align: bottom; line-height: 1.2; }
+.lh-speaking-unit__text { color: var(--lh-warning, #f59e0b); letter-spacing: 0.1em; }
+.lh-speaking-unit__sub { color: var(--lh-warning, #f59e0b); font-size: 11px; }
+.lh-speaking-unit[data-lit="true"] { background: var(--accent, #2a2a2a); box-shadow: inset 0 0 0 1px var(--ring, #8d8d8d); transition: background 80ms linear; }
+.lh-speaking-unit[data-differs="true"][data-lit="true"] { background: color-mix(in srgb, var(--lh-warning, #f59e0b) 32%, transparent); }
+
+/* The Natural and We heard rows. */
+.lh-speaking-cmp { display: grid; margin: 0.25rem 0 0; min-width: 0; }
+.lh-speaking-row { display: grid; gap: 0.375rem; padding: 0.5rem 0; border-top: 1px solid color-mix(in srgb, var(--border, #434343) 60%, transparent); min-width: 0; }
+.lh-speaking-row__head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
+.lh-speaking-row__dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--lh-speaking-natural); }
+.lh-speaking-row[data-row="heard"] .lh-speaking-row__dot { background: var(--lh-speaking-heard); }
+.lh-speaking-row__label { color: var(--muted-foreground, #8d8d8d); font-size: 11px; font-weight: 500; letter-spacing: 0.05em; text-transform: uppercase; }
+.lh-speaking-row__hint, .lh-speaking-hint { color: var(--muted-foreground, #8d8d8d); font-size: 11px; }
+.lh-speaking-hint[hidden] { display: none; }
+.lh-speaking-row__pronunciation { margin: -0.25rem 0 0; color: var(--muted-foreground, #8d8d8d); font-size: 0.8125rem; overflow-wrap: anywhere; }
+
+/* The compact player: a round Play/Stop, waveform bars, the time and the speed switch. */
+.lh-speaking-player { display: flex; align-items: center; gap: 0.75rem; width: 100%; max-width: 460px; min-width: 0; }
+.lh-speaking-player__play { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: var(--primary, #e6e6e6); color: var(--primary-foreground, #141414); cursor: pointer; }
+.lh-speaking-player--big .lh-speaking-player__play { width: 46px; height: 46px; }
+.lh-speaking-player__play svg { width: 13px; height: 13px; }
+.lh-speaking-player__play:focus-visible, .lh-speaking-player__rate:focus-visible, .lh-speaking-chip:focus-visible, .lh-speaking-rec__button:focus-visible { outline: 2px solid var(--ring, #8d8d8d); outline-offset: 2px; }
+.lh-speaking-player__main { display: flex; flex: 1; flex-direction: column; gap: 0.25rem; min-width: 0; }
+.lh-speaking-player__main[hidden], .lh-speaking-player__play[hidden] { display: none; }
+.lh-speaking-player__wave { display: flex; align-items: center; gap: 2px; height: 20px; }
+.lh-speaking-player__wave i { flex: 1; min-width: 1px; border-radius: 1px; background: color-mix(in srgb, var(--muted-foreground, #8d8d8d) 40%, transparent); }
+.lh-speaking-player__wave i[data-on="true"] { background: var(--foreground, #e6e6e6); }
+.lh-speaking-player__row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.lh-speaking-player__time { flex-shrink: 0; color: var(--muted-foreground, #8d8d8d); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lh-speaking-player__speed { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border, #434343); border-radius: 0.5rem; }
+.lh-speaking-player__rate { height: 22px; padding: 0 0.5rem; border: 0; border-radius: 0.375rem; background: transparent; color: var(--muted-foreground, #8d8d8d); font: inherit; font-size: 11px; cursor: pointer; }
+.lh-speaking-player__rate[aria-pressed="true"] { background: var(--accent, #2a2a2a); color: var(--foreground, #e6e6e6); }
+.lh-speaking-voice-down { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; font-size: 0.875rem; }
+.lh-speaking-voice-down[hidden] { display: none; }
+
+/* Notes, chips and the practice line. */
+.lh-speaking-note { display: flex; align-items: flex-start; gap: 0.375rem; margin: 0.5rem 0 0; color: var(--muted-foreground, #8d8d8d); font-size: 11px; line-height: 1.4; }
+.lh-speaking-note svg { flex-shrink: 0; width: 12px; height: 12px; margin-top: 2px; }
+.lh-speaking-note[data-note="other-words"] { color: var(--foreground, #e6e6e6); }
+.lh-speaking-takes { display: flex; flex-wrap: wrap; gap: 0.375rem; margin-top: 0.5rem; }
+.lh-speaking-chip { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; max-width: 100%; padding: 3px 10px 3px 4px; border: 1px solid var(--border, #434343); border-radius: 999px; background: transparent; color: var(--foreground, #e6e6e6); font: inherit; font-size: 11px; }
+span.lh-speaking-chip { padding-left: 10px; }
+button.lh-speaking-chip { cursor: pointer; }
+.lh-speaking-chip[aria-pressed="true"] { border-color: var(--primary, #e6e6e6); background: var(--accent, #2a2a2a); }
+.lh-speaking-chip__play { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: var(--accent, #2a2a2a); }
+.lh-speaking-chip__play svg { width: 8px; height: 8px; }
+.lh-speaking-chip__sub { color: var(--muted-foreground, #8d8d8d); overflow-wrap: anywhere; }
+.lh-speaking-chip__mark { color: var(--lh-warning, #f59e0b); border-bottom: 1px solid var(--lh-warning, #f59e0b); }
+.lh-speaking-practice { margin: 0.375rem 0 0.625rem; color: var(--muted-foreground, #8d8d8d); font-size: 11px; }
+.lh-speaking-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.5rem; }
+.lh-speaking-compare[data-variant="primary"] { margin-left: auto; border-color: var(--primary, #e6e6e6); background: var(--primary, #e6e6e6); color: var(--primary-foreground, #141414); font-weight: 600; }
+
+/* The recorder: Record or Stop, the timer, the level meter and the cap bar. */
+.lh-speaking-rec { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; min-height: 82px; margin: 0 0 0.625rem; padding: 0.75rem; border: 1px solid var(--border, #434343); border-radius: 0.5rem; min-width: 0; }
+.lh-speaking-rec__button { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; width: 56px; height: 56px; padding: 0; border: 1px solid var(--border, #434343); border-radius: 50%; background: var(--background, transparent); color: var(--foreground, #e6e6e6); cursor: pointer; }
+.lh-speaking-rec__button:hover:not(:disabled) { background: var(--accent, #2a2a2a); }
+.lh-speaking-rec__button:disabled { opacity: 0.45; cursor: default; }
+.lh-speaking-rec__button svg { width: 22px; height: 22px; }
+.lh-speaking-rec__button[data-recording="true"] { border: 2px solid var(--lh-error, #ef4444); animation: lh-speaking-ring 1.4s infinite; }
+@keyframes lh-speaking-ring { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--lh-error, #ef4444) 45%, transparent); } 100% { box-shadow: 0 0 0 10px transparent; } }
+.lh-speaking-rec__main { display: grid; flex: 1 1 160px; gap: 0.25rem; min-width: 0; }
+.lh-speaking-rec__title { margin: 0; font-size: 0.9375rem; }
+.lh-speaking-rec__sub { margin: 0; color: var(--muted-foreground, #8d8d8d); font-size: 11px; }
+.lh-speaking-rec__line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.625rem; }
+.lh-speaking-rec__timer { color: var(--lh-error, #ef4444); font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.lh-speaking-meter { display: flex; align-items: center; gap: 2px; height: 22px; }
+.lh-speaking-meter i { flex: 1; max-width: 8px; height: 2px; border-radius: 1px; background: var(--lh-error, #ef4444); transition: height 80ms linear; }
+.lh-speaking-cap { height: 2px; overflow: hidden; border-radius: 1px; background: var(--accent, #2a2a2a); }
+.lh-speaking-cap i { display: block; width: 0; height: 100%; background: var(--muted-foreground, #8d8d8d); }
+.lh-speaking-spinner { flex-shrink: 0; width: 22px; height: 22px; margin: 0 17px; border: 2px solid var(--border, #434343); border-top-color: var(--foreground, #e6e6e6); border-radius: 50%; animation: lh-speaking-spin 0.8s linear infinite; }
+@keyframes lh-speaking-spin { to { transform: rotate(360deg); } }
+.lh-speaking-review { display: grid; gap: 0.5rem; width: 100%; min-width: 0; }
+
+/* Messages, the footer and the answered card. */
+.lh-speaking-msg { margin: 0 0 0.625rem; padding: 0.625rem 0.75rem; border: 1px solid color-mix(in srgb, var(--lh-warning, #f59e0b) 55%, transparent); border-radius: 0.5rem; background: color-mix(in srgb, var(--lh-warning, #f59e0b) 8%, transparent); }
+.lh-speaking-msg__title { margin: 0; font-size: 0.9375rem; overflow-wrap: anywhere; }
+.lh-speaking-msg__sub { margin: 0.125rem 0 0; color: var(--muted-foreground, #8d8d8d); font-size: 0.8125rem; overflow-wrap: anywhere; }
+.lh-speaking-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 0.75rem; margin-top: 0.625rem; }
+.lh-speaking-foot[hidden], .lh-speaking-foot__toggles[hidden], .lh-speaking-skip-hint[hidden] { display: none; }
+.lh-speaking-foot__toggles { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.lh-speaking-foot__hint { margin-left: auto; }
+.lh-speaking-skip[aria-pressed="true"] { border-color: var(--primary, #e6e6e6); color: var(--foreground, #e6e6e6); }
+.lh-speaking-skip-hint { margin: 0.5rem 0 0; }
+.lh-speaking-you { margin-top: 0.375rem; padding: 0.5rem 0.75rem; border-left: 3px solid var(--border, #434343); border-radius: 0 0.25rem 0.25rem 0; background: var(--background, transparent); }
+.lh-speaking-you__label { display: block; color: var(--muted-foreground, #8d8d8d); font-size: 11px; font-weight: 500; letter-spacing: 0.05em; text-transform: uppercase; }
+.lh-speaking-you__text { margin: 0; font-size: 0.9375rem; }
+.lh-speaking-answered__body .lh-speaking-cmp { margin-top: 0.5rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  /* No motion: the Stop ring, the spinner, the meter and the lit unit change without animating. */
+  .lh-speaking-rec__button[data-recording="true"], .lh-speaking-spinner { animation: none; }
+  .lh-speaking-meter i, .lh-speaking-unit[data-lit="true"] { transition: none; }
+}

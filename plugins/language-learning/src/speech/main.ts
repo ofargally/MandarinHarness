@@ -24,6 +24,12 @@ import { mountSceneAnswered, mountSceneEditor, mountSceneQuestion } from "../rep
 import { SUMMARY_TOOL } from "../repository/questions/lesson-summary.ts";
 import { mountSummary } from "../repository/cards/summary-view.ts";
 import { baseLanguage } from "./engine/provider.ts";
+import { SPEAKING_TYPE_ID, type SpeakingAnswer, type SpeakingPayload } from "./speaking-contract.ts";
+import { mountSpeakingQuestion, type SpeakingDeps } from "./speaking-card.ts";
+import { mountSpeakingEditor } from "./speaking-editor.ts";
+import { mountSpeakingAnswered } from "./speaking-answered.ts";
+import { speakingPracticeRenderer } from "./speaking-practice-card.ts";
+import { speakingSubmitCheck, type SpeakingCards } from "./speaking-submit.ts";
 
 /** Line timings from the bridge, one per line in order. An unusable entry only disables that
  * line's replay; if the count doesn't match the lines, none are used, so a line button never
@@ -41,14 +47,18 @@ export function decodeSegments(result: unknown, lineCount: number): LineTimings 
  * follow changes live. Until "Show questions" is known, questions stay hidden so "after
  * playback" is never broken by a slow start; if it can't be read, the default ("start")
  * applies. "Show who's speaking" is visual only, so its default (on) applies until known. */
-export function createDisplaySettings(ctx: Pick<PluginFrontendContext, "call" | "onNotification">, onPauseChanged?: () => void): DisplaySettings & { pauseSeconds(): Promise<number>; dispose(): void } {
+export function createDisplaySettings(ctx: Pick<PluginFrontendContext, "call" | "onNotification">, onPauseChanged?: () => void): DisplaySettings & { pauseSeconds(): Promise<number>; speakingAutoplay(): boolean; dispose(): void } {
   /** The saved settings are known (or couldn't be read). Loads wait for that, so a change before it changes no clip. */
   let settled = false;
   let showQuestions: ShowQuestions | undefined;
+  // "Play both sentences after take 1": read by the speaking card at take 1, so no card re-renders; on until known.
+  let speakingAutoplay = true;
   let pauseSeconds: number = LINE_PAUSE.default;
   let showSpeaker: boolean = SHOW_SPEAKER_DEFAULT;
   const listeners = new Set<() => void>();
   const adopt = (status: unknown) => {
+    const autoplay = status && typeof status === "object" ? (status as Record<string, unknown>).speakingAutoplay : undefined;
+    if (typeof autoplay === "boolean") speakingAutoplay = autoplay;
     const dialogue = status && typeof status === "object" ? (status as Record<string, unknown>).dialogue : undefined;
     const record = dialogue && typeof dialogue === "object" ? dialogue as Record<string, unknown> : {};
     // The pause applies the next time a dialogue's audio loads; no card needs to re-render. Clips spaced with the old
@@ -68,6 +78,7 @@ export function createDisplaySettings(ctx: Pick<PluginFrontendContext, "call" | 
   return {
     showQuestions: () => showQuestions,
     showSpeaker: () => showSpeaker,
+    speakingAutoplay: () => speakingAutoplay,
     /** The saved pause, waiting for the saved settings first so an early load never uses the default by mistake. */
     pauseSeconds: async () => { await loaded; return pauseSeconds; },
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
@@ -81,6 +92,8 @@ export interface SharedSound {
   load(text: string, language: string, options?: LoadOptions): Promise<LoadedAudio>;
   store: ReturnType<typeof createPlaybackStore>;
   speaks(language: string): Promise<boolean>;
+  /** Whether speaking questions can be posed in this language: the switch on, speech ready and the text-to-speech model speaks it. */
+  speakingReady(language: string): Promise<boolean>;
 }
 
 export function activate(ctx: PluginFrontendContext, share?: (sound: SharedSound) => void): () => void {
@@ -139,13 +152,40 @@ export function activate(ctx: PluginFrontendContext, share?: (sound: SharedSound
     mountAnswerEditor: (container, props) => mountSceneEditor(container, props),
     mountAnswered: (container, props) => mountSceneAnswered(container, props, { ui: ctx.ui, audio: sceneAudio }),
   } satisfies PluginQuestionRenderer<ScenePayload, SceneAnswer>);
-  // The lesson summary card, with a play button per word and example while speech speaks the language.
-  const speaks = async (language: string) => {
-    const status = await ctx.call<{ ready?: unknown; model?: { languages?: unknown } }>("get-status");
-    const languages = Array.isArray(status?.model?.languages) ? status.model.languages : [];
-    return status?.ready === true && languages.includes(baseLanguage(language));
+  // The speaking card: it records takes and sends them to the backend, which writes them down and keeps them in memory.
+  const speakingCards: SpeakingCards = new Map();
+  const speakingDeps: SpeakingDeps = { ui: ctx.ui, load, store, call: (operation, input) => ctx.call(operation, input), onResync: listener => ctx.onResync(listener),
+    autoplay: () => display.speakingAutoplay(), cards: speakingCards };
+  // Before a speaking answer is sent, its card checks the backend still holds its takes; registered while the
+  // "Speaking questions" switch is on, as last published by the backend.
+  let offSubmitCheck: (() => void) | undefined;
+  let stopped = false;
+  const unregisterSubmitCheck = () => { const off = offSubmitCheck; offSubmitCheck = undefined; off?.(); };
+  const followSwitch = (status: unknown) => {
+    if (stopped || !status || typeof status !== "object") return;
+    if ((status as Record<string, unknown>).speakingQuestions === true) offSubmitCheck ??= ctx.registerSubmissionInterceptor(speakingSubmitCheck(() => ctx.manifest.id, speakingCards));
+    else unregisterSubmitCheck();
   };
-  share?.({ load, store, speaks });
+  const offSwitch = ctx.onNotification(event => { if (event.topic === "status-changed") followSwitch(event.data); });
+  void ctx.call("get-status").then(followSwitch, () => {});
+  const stopSubmitCheck = () => { stopped = true; try { offSwitch(); } finally { unregisterSubmitCheck(); } };
+  const unregisterSpeaking = ctx.registerQuestionRenderer({
+    id: SPEAKING_TYPE_ID,
+    supportedContractVersions: [1],
+    mountQuestion: (container, props) => mountSpeakingQuestion(container, props, speakingDeps),
+    mountAnswerEditor: (container, props) => mountSpeakingEditor(container, props, speakingDeps),
+    mountAnswered: (container, props) => mountSpeakingAnswered(container, props, speakingDeps),
+  } satisfies PluginQuestionRenderer<SpeakingPayload, SpeakingAnswer>);
+  // The lesson summary card, with a play button per word and example while speech speaks the language.
+  /** Whether the status's `field` is on and the text-to-speech model speaks the language. */
+  const readyIn = (field: "ready" | "speakingReady") => async (language: string) => {
+    const status = await ctx.call<{ ready?: unknown; speakingReady?: unknown; model?: { languages?: unknown } }>("get-status");
+    const languages = Array.isArray(status?.model?.languages) ? status.model.languages : [];
+    return status?.[field] === true && languages.includes(baseLanguage(language));
+  };
+  const speaks = readyIn("ready");
+  const speakingReady = readyIn("speakingReady");
+  share?.({ load, store, speaks, speakingReady });
   const unregisterSummary = ctx.registerToolRenderer({ toolName: SUMMARY_TOOL, mount: (container, tool) => mountSummary(container, tool, { load, store, speaks }) });
   // Every practice problem's editor and submitted card: the drill, story relay, hinge reading (which asks the backend
   // for its answered questions and the repository's meanings) and dictogloss (which spends each listen in the
@@ -158,7 +198,9 @@ export function activate(ctx: PluginFrontendContext, share?: (sound: SharedSound
   };
   const problemRenderers = [drillRenderer({ ui: ctx.ui, load, loadDialogue, store }), storyRenderer({ ui: ctx.ui, call: (operation, input) => ctx.call(operation, input), ...events }),
     hingeRenderer({ ui: ctx.ui, call: (operation, input) => ctx.call(operation, input), ...events }),
-    dictoglossRenderer({ ui: ctx.ui, load, store, call: (operation, input) => ctx.call(operation, input), ...events })];
+    dictoglossRenderer({ ui: ctx.ui, load, store, call: (operation, input) => ctx.call(operation, input), ...events }),
+    // The speaking card in practice sessions, with the same takes backend as in lessons.
+    speakingPracticeRenderer(speakingDeps)];
   const unregisterProblems = problemRenderers.map(renderer => ctx.registerProblemRenderer(renderer));
   const unregisterAllProblems = () => { for (const off of [...unregisterProblems].reverse()) off(); };
   const readAloud = createReadAloud({
@@ -183,7 +225,7 @@ export function activate(ctx: PluginFrontendContext, share?: (sound: SharedSound
         finally {
           try { readAloud.dispose(); }
           finally {
-            try { try { try { try { unregisterSummary(); } finally { unregisterScene(); } } finally { unregisterTyped(); } } finally { unregisterDialogue(); } }
+            try { try { try { try { try { try { unregisterSummary(); } finally { stopSubmitCheck(); } } finally { unregisterSpeaking(); } } finally { unregisterScene(); } } finally { unregisterTyped(); } } finally { unregisterDialogue(); } }
             finally { try { unregisterAllProblems(); } finally { try { unregisterQuestion(); } finally { display.dispose(); store.clear(); } } }
           }
         }
