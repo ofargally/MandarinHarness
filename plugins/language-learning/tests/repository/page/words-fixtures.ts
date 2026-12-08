@@ -3,20 +3,27 @@ import type { LadderBar } from "../../../src/repository/backend.ts";
 import type { AbilityState } from "../../../src/repository/ladder/abilities.ts";
 import type { WordSummary } from "../../../src/repository/page/words-model.ts";
 
-const FORMS = { 4: ["read_pick", "write_cued", "write_free", "own_sentence"], 2: ["hear_pick", "hear_type"] } as const;
-/** A bar of `of` steps (4 written, 2 heard), easiest first, each with its state. */
+const FORMS = {
+  4: ["read_pick", "write_cued", "write_free", "own_sentence"], 2: ["hear_pick", "hear_type"],
+  5: ["say_read", "say_repeat", "say_translate", "say_reply", "say_own"],
+} as const;
+/** A bar of `of` steps (4 written, 2 heard, 5 spoken), easiest first, each with its state. */
 export const states = (list: readonly AbilityState[], openMiss = false, tested = list.some(s => s !== "not_tested") || openMiss): LadderBar =>
-  ({ steps: list.map((state, i) => ({ form: FORMS[list.length as 4 | 2][i]!, state })), tested, openMiss });
+  ({ steps: list.map((state, i) => ({ form: FORMS[list.length as 4 | 2 | 5][i]!, state })), tested, openMiss });
 /** A bar whose first `passed` steps are passed and the rest not tested. */
-export const bar = (passed: number, of: 4 | 2, openMiss = false, tested = passed > 0 || openMiss): LadderBar =>
+export const bar = (passed: number, of: 4 | 2 | 5, openMiss = false, tested = passed > 0 || openMiss): LadderBar =>
   states(Array.from({ length: of }, (_, i): AbilityState => (i < passed ? "passed" : "not_tested")), openMiss, tested);
 
 let next = 1;
-export function word(form: string, partial: Partial<WordSummary> = {}): WordSummary {
+/** A word's fields; its bars may leave the Spoken bar out, which is then empty. */
+type WordPartial = Partial<Omit<WordSummary, "bars">> & { bars?: Omit<WordSummary["bars"], "spoken"> & { spoken?: LadderBar } };
+export function word(form: string, partial: WordPartial = {}): WordSummary {
+  const { bars, ...rest } = partial;
   return {
     id: next++, language: "zh", kind: "word", form, meaning: "", level: null, last_seen: "2026-11-20T10:00:00Z", due: null, dueState: null,
-    said_unknown: false, dueNow: false, bars: { written: bar(0, 4), heard: bar(0, 2) }, spellings: [], pronunciations: [],
-    pronunciationsFetchedAt: null, pronunciationsStale: false, assessed_at: null, ...partial,
+    said_unknown: false, dueNow: false, spellings: [], pronunciations: [],
+    pronunciationsFetchedAt: null, pronunciationsStale: false, assessed_at: null, ...rest,
+    bars: { written: bar(0, 4), heard: bar(0, 2), spoken: bar(0, 5), ...bars },
   };
 }
 

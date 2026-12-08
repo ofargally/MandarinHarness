@@ -17,7 +17,7 @@ export interface WordSummary {
   waits_for_answer?: boolean;
   /** Due right now, by the practice tutor's rule. */
   dueNow: boolean;
-  bars: { written: LadderBar; heard: LadderBar };
+  bars: { written: LadderBar; heard: LadderBar; spoken: LadderBar };
   spellings: string[];
   pronunciations: PronunciationShown[];
   pronunciationsFetchedAt: string | null;
@@ -76,8 +76,8 @@ function safeLocale(language: string): string | undefined {
 /** A written ability passed (or reliable) and no heard ability passed, also for a word never tested by ear. */
 const anyPassed = (bar: LadderBar) => bar.steps.some(s => s.state === "passed" || s.state === "reliable");
 export const readsNotHeard = (word: WordSummary) => anyPassed(word.bars.written) && !anyPassed(word.bars.heard);
-/** An open miss on either track. */
-const hasOpenMiss = (word: WordSummary) => word.bars.written.openMiss || word.bars.heard.openMiss;
+/** An open miss on any track. */
+const hasOpenMiss = (word: WordSummary) => word.bars.written.openMiss || word.bars.heard.openMiss || word.bars.spoken.openMiss;
 /** No pronunciation fetched yet, or out of date. */
 export const needsPronunciation = (word: WordSummary) => word.pronunciationsFetchedAt === null || word.pronunciationsStale;
 export const isStale = (word: WordSummary) => word.pronunciationsFetchedAt !== null && word.pronunciationsStale;

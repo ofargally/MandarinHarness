@@ -3,9 +3,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fitToSelected, mountWordsView, type WordsOverview } from "../../../src/repository/page/words-view.ts";
-import { LEGEND_BARS, LEGEND_RULE, NO_MATCH, NO_WORDS } from "../../../src/repository/page/words-text.ts";
+import { LEGEND_BARS, LEGEND_RULE, LEGEND_RULE_SPOKEN, NO_MATCH, NO_WORDS } from "../../../src/repository/page/words-text.ts";
 import { change, fakeDeps, flush, newDocument, overview, trackFocus } from "../words-dom.ts";
-import { words } from "./words-fixtures.ts";
+import { states, words } from "./words-fixtures.ts";
 
 async function mounted(data: WordsOverview = overview(), extra: Parameters<typeof fakeDeps>[1] = {}) {
   const document = newDocument();
@@ -67,12 +67,38 @@ test("a tile shows the word, its meaning, its tags and two bars of three-state s
   assert.deepEqual(tags(tile(container, "服务员")), [], "due later: no tag");
   assert.deepEqual(tags(tile(container, "刷卡")), [], "due later today is not due now");
   const open = bill.querySelector("button.lr-words-tile__open")!;
-  assert.equal(open.getAttribute("aria-label"), "买单, to pay the bill, overdue, Written: Recognise it reliable, Recall it with a cue passed, Recall it without a cue passed, Use it in your own sentence not passed yet, open miss, Heard: Recognise it by ear passed, Write down what you heard passed");
+  // The label names the Spoken bar's steps too.
+  assert.equal(open.getAttribute("aria-label"), "买单, to pay the bill, overdue, Written: Recognise it reliable, Recall it with a cue passed, Recall it without a cue passed, Use it in your own sentence not passed yet, open miss, Heard: Recognise it by ear passed, Write down what you heard passed, Spoken: Read it aloud not tested, Repeat not tested, Translate not tested, Reply not tested, Use the word not tested");
   assert.ok(tile(container, "筷子").querySelector("button.lr-words-tile__open")!.getAttribute("aria-label")!.includes("Written: Recognise it not tested, Recall it with a cue not tested"), "not tested");
   // The state is a shape on screen: a step's fill and its title, never its colour alone.
   const first = bill.querySelector('.lr-words-bar[data-track="written"] .lr-words-bar__step')!;
   assert.equal(first.getAttribute("title"), "Recognise it reliable");
   for (const t of tiles(container)) for (const name of ["Produces", "Recognises", "Understands", "Not known", "Not assessed yet"]) assert.ok(!t.textContent!.includes(name), `no level name on a tile: ${name}`);
+});
+
+test("a tile has three bars in order, Written, Heard and Spoken, each with its name; the Spoken bar has five steps filled by their states, a red mark on its open miss, and its steps in the tile's label", async () => {
+  const data = overview();
+  const bill = data.items.find(w => w.form === "买单")!;
+  bill.bars = { ...bill.bars, spoken: states(["passed", "passed", "passed", "not_passed", "not_tested"], true) };
+  const { container } = await mounted(data);
+  const t = tile(container, "买单");
+  const tracks = t.querySelector(".lr-words-tracks")!;
+  assert.deepEqual([...tracks.querySelectorAll(".lr-words-tracks__name")].map(n => n.textContent), ["Written", "Heard", "Spoken"]);
+  assert.deepEqual([...tracks.querySelectorAll(".lr-words-bar")].map(b => b.getAttribute("data-track")), ["written", "heard", "spoken"]);
+  assert.equal(steps(t, "spoken"), 5);
+  assert.deepEqual(looks(t, "spoken"), ["half", "half", "half", "empty", "empty"]);
+  assert.equal(!!t.querySelector('.lr-words-bar[data-track="spoken"] .lr-words-bar__miss'), true, "the red mark on the Spoken bar");
+  assert.equal(t.querySelector('.lr-words-bar[data-track="spoken"] .lr-words-bar__step')!.getAttribute("title"), "Read it aloud passed");
+  assert.ok(t.querySelector("button.lr-words-tile__open")!.getAttribute("aria-label")!.endsWith(
+    "Spoken: Read it aloud passed, Repeat passed, Translate passed, Reply not passed yet, Use the word not tested, open miss"));
+  assert.deepEqual(looks(tile(container, "服务员"), "spoken"), ["empty", "empty", "empty", "empty", "empty"], "no spoken answer: five empty steps");
+});
+
+test("the legend says kinds of question do not count on the Spoken ladder, after the rule for reliable", async () => {
+  const { container } = await mounted();
+  const rules = [...container.querySelectorAll(".lr-words-rule")].map(r => r.textContent);
+  assert.deepEqual(rules, [LEGEND_RULE, LEGEND_RULE_SPOKEN]);
+  assert.equal(LEGEND_RULE_SPOKEN, "On the Spoken ladder, kinds of question do not count.");
 });
 
 test("a word the learner only said they don't know shows empty bars and its tag", async () => {

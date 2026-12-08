@@ -225,6 +225,37 @@ test("a word with no written pass shows Recall it with a cue as the next test, a
   assert.equal(panel.querySelector(".lr-words-unprompted"), null, "no unprompted use, no line");
 });
 
+test("the Ladders section has three ladders; the Spoken ladder lists its five steps with the task names and marks the next spoken step", async () => {
+  const page = await mounted(({}));
+  const panel = await page.open("筷子");
+  assert.deepEqual([...panel.querySelectorAll(".lr-words-ladder")].map(l => l.getAttribute("data-track")), ["written", "heard", "spoken"]);
+  const spoken = panel.querySelector('.lr-words-ladder[data-track="spoken"]')!;
+  assert.equal(text(spoken.querySelector(".lr-words-ladder__title")), "Spoken");
+  const steps = [...spoken.querySelectorAll("li")];
+  assert.deepEqual(steps.map(s => text(s.querySelector(".lr-words-step__ability"))), ["Read it aloud", "Repeat", "Translate", "Reply", "Use the word"]);
+  assert.deepEqual(steps.map(s => !!s.querySelector('.lr-words-step__name .lr-words-mark[data-mark="next"]')), [false, false, true, false, false]);
+  assert.equal(text(spoken.querySelector(".lr-words-ladder__next")), "Next test: Translate");
+  for (const step of steps) assert.ok(!/say_/.test(text(step)), "no form names");
+});
+
+test("a passed spoken step says what it still needs without kinds of question; an open miss keeps the next spoken test there; spoken answers read \"Spoken · <task>\" in Mistakes and Where you met it", async () => {
+  const said = (form: string, extra: Partial<ReturnType<typeof obs>> = {}) =>
+    obs({ modality: "spoke", task: form === "say_reply" ? "free_recall" : "cued_recall", question_form: form, step: { track: "spoken", form } as never, ...extra });
+  const answers = [said("say_translate", { occurred_at: at(2026, 11, 2), quote: "我想买单。" }),
+    said("say_reply", { occurred_at: at(2026, 11, 3), outcome: "wrong", quote: "我卖单。", fix: "我买单。" })];
+  const { panel, rows, notes } = await built(answers, R, RULE_ON);
+  const spoken = rows("spoken");
+  assert.deepEqual(spoken.map(r => r.getAttribute("data-state")), ["passed", "passed", "passed", "not_passed", "not_tested"]);
+  assert.deepEqual(notes(spoken[2]!), ["Still needs two more right answers, on another day."]);
+  assert.ok(!/kind of question|kinds of question/.test(text(panel.querySelector('.lr-words-ladder[data-track="spoken"]'))), "no kinds of question on the Spoken ladder");
+  assert.deepEqual(notes(spoken[3]!), [`Missed on ${shortDate(at(2026, 11, 3))}.`]);
+  assert.equal(text(panel.querySelector('.lr-words-ladder[data-track="spoken"] .lr-words-ladder__next')), "Next test: Reply. It stays here until it is passed again.");
+  const mistakes = [...panel.querySelectorAll('[data-section="mistakes"] .lr-words-entry')];
+  assert.ok(text(mistakes[0]!).includes("Spoken · Reply"));
+  const met = [...panel.querySelectorAll('[data-section="met"] .lr-words-entry')];
+  assert.ok(met.some(e => text(e).includes("Spoken · Translate")));
+});
+
 test("Mistakes and fixes: every wrong or partial answer newest first, helped or not, fixed since when answered right later; unnatural answers with both wordings", async () => {
   const page = await mounted(({ "买单": billDetail }));
   const panel = await page.open("买单");

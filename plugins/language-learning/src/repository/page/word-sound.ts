@@ -12,12 +12,16 @@ export interface WordSound {
   load(text: string, language: string, options?: LoadOptions): Promise<LoadedAudio>;
   store: PlaybackStore;
   speaks(language: string): Promise<boolean>;
+  /** Whether speaking questions can be posed in this language: the switch on and speech ready for it. */
+  speakingReady?(language: string): Promise<boolean>;
   /** Test seam; the browser's Audio by default. */
   media?: () => PlayerMedia;
 }
 
-/** Whether speech can speak each language, asked once per language until speech settings change. */
-export function createSpeechReadiness(sound: WordSound | undefined, changed: () => void) {
+/** Whether speech can speak each language, or whatever `check` asks of it: asked once per language, and again after
+ * reset(), which the page calls on each Text-to-speech status change. */
+export function createLanguageReadiness(sound: WordSound | undefined, changed: () => void,
+  check: (sound: WordSound, language: string) => Promise<boolean> = (sound, language) => sound.speaks(language)) {
   const known = new Map<string, boolean>();
   const asked = new Set<string>();
   return {
@@ -27,7 +31,7 @@ export function createSpeechReadiness(sound: WordSound | undefined, changed: () 
       if (known.has(language)) return known.get(language);
       if (!asked.has(language)) {
         asked.add(language);
-        void sound.speaks(language).catch(() => false).then(value => { known.set(language, value); changed(); });
+        void check(sound, language).catch(() => false).then(value => { known.set(language, value); changed(); });
       }
       return undefined;
     },

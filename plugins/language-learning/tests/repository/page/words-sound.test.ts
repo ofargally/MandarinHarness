@@ -7,7 +7,7 @@ import type { WordSound } from "../../../src/repository/page/word-sound.ts";
 import type { WordDetail } from "../../../src/repository/page/word-panel.ts";
 import { createPlaybackStore } from "../../../src/speech/playback-state.ts";
 import type { PlayerMedia } from "../../../src/speech/player.ts";
-import { HEARING_NEEDS_SPEECH, PRONUNCIATION, REGENERATE_AUDIO, SET_UP_SPEECH, SLOW_PLAY, pauseLabel, resumeLabel, slowLabel } from "../../../src/repository/page/words-text.ts";
+import { HEARING_NEEDS_SPEECH, PRONUNCIATION, SPEAKING_NEEDS_SETUP, REGENERATE_AUDIO, SET_UP_SPEECH, SLOW_PLAY, pauseLabel, resumeLabel, slowLabel } from "../../../src/repository/page/words-text.ts";
 import { REGENERATE_NOTE } from "../../../src/speech/audio-control-parts.ts";
 import { change, fakeDeps, flush, newDocument, overview } from "../words-dom.ts";
 import { billDetail, plainDetail } from "./word-panel-fixtures.ts";
@@ -34,7 +34,7 @@ function fakeSound(speaks: boolean) {
       if (held) await new Promise<void>(resolve => held!.push(resolve));
       return { blob: new Blob(["x"], { type: "audio/mpeg" }) };
     },
-    store, speaks: async () => speaks, media,
+    store, speaks: async () => speaks, speakingReady: async () => speaks, media,
   };
   return { sound, loads, regenerates, made, claims: () => claims, pauses: () => pauses,
     hold: () => { held = []; }, release: () => { const waiting = held ?? []; held = null; for (const resolve of waiting) resolve(); } };
@@ -189,6 +189,25 @@ test("without speech: no Play on tiles or quotes, a Set up speech link in the pa
     assert.ok(text(heard).includes("Next test: Write down what you heard"), "the heard next test still shows");
     assert.ok(text(heard).includes(HEARING_NEEDS_SPEECH));
   }
+});
+
+test("while speaking cannot be used for the word's language, the Spoken ladder still shows its next test, with the setup note; once it can, no note", async () => {
+  for (const speaks of [false, null]) {
+    const page = await mounted(speaks);
+    const spoken = (await page.open("刷卡")).querySelector('.lr-words-ladder[data-track="spoken"]')!;
+    assert.ok(text(spoken).includes("Next test: Translate"), "the spoken next test still shows");
+    assert.ok(text(spoken).includes(SPEAKING_NEEDS_SETUP));
+  }
+  const ready = await mounted(true);
+  assert.equal(text((await ready.open("刷卡")).querySelector('.lr-words-ladder[data-track="spoken"]')).includes(SPEAKING_NEEDS_SETUP), false);
+  const hearsOnly = await mounted(true);
+  hearsOnly.fake.sound.speakingReady = async () => false;
+  hearsOnly.deps.notify("status-changed");
+  await flush();
+  const panel = await hearsOnly.open("刷卡");
+  assert.ok(text(panel.querySelector('.lr-words-ladder[data-track="spoken"]')).includes(SPEAKING_NEEDS_SETUP), "speech set up, speaking questions off");
+  assert.equal(text(panel.querySelector('.lr-words-ladder[data-track="heard"]')).includes(HEARING_NEEDS_SPEECH), false);
+  assert.equal(SPEAKING_NEEDS_SETUP, "Speaking tests need Speaking questions on in Text-to-speech settings.");
 });
 
 test("a speech settings change asks again whether speech speaks the language", async () => {
