@@ -33,7 +33,7 @@ async function dom() {
   cleanup = async () => { await act(async () => { root.unmount(); }); };
   return async (element: React.ReactNode) => { await act(async () => { root.render(element); }); };
 }
-async function fixture(options: { missing?: boolean; available?: boolean; ready?: boolean; prepare?: PreparePluginProblemSubmission } = {}) {
+async function fixture(options: { missing?: boolean; available?: boolean; ready?: boolean; prepare?: PreparePluginProblemSubmission; snapshot?: PluginProblemSnapshot; appendTranscript?: (text: string) => void; onMicAvailable?: (available: boolean) => void } = {}) {
   const renderRoot = await dom();
   const draft: PluginProblemDraft = { submission: { status: "empty" }, thinking: "original thinking" };
   const state = { expanded: true, ready: options.ready ?? true, available: options.available ?? true, mounts: 0, disposals: 0, inputs: [] as unknown[], updates: [] as boolean[] };
@@ -43,10 +43,10 @@ async function fixture(options: { missing?: boolean; available?: boolean; ready?
     const textarea = container.ownerDocument.createElement("textarea"); textarea.id = "code-editor"; textarea.value = "initial code";
     textarea.addEventListener("input", () => props.onChange({ status: "ready", value: textarea.value })); container.append(textarea);
     props.onChange({ status: "ready", value: "initial code" });
-    return { update(value) { state.updates.push(value.active); }, focus() { textarea.focus(); }, dispose() { state.disposals++; } };
+    return { update(value) { state.updates.push(value.active); }, focus() { textarea.focus(); }, dispose() { state.disposals++; }, ...(options.appendTranscript ? { appendTranscript: options.appendTranscript } : {}) };
   } } };
   const prepare: PreparePluginProblemSubmission = options.prepare ?? (async (capture, valid, accepted) => { assert.equal(valid(), true); state.inputs.push(capture()); accepted(); return true; });
-  const render = () => renderRoot(<PluginProblemDockContent snapshot={snapshot} occurrence={occurrence} chatId="chat" draft={draft} expanded={state.expanded} ready={state.ready} available={state.available} reconciliation="ready" registration={registration} onExpand={() => { state.expanded = true; }} prepareSubmission={prepare} send={async () => { throw Error("interceptors must not be bypassed"); }} />);
+  const render = () => renderRoot(<PluginProblemDockContent snapshot={options.snapshot ?? snapshot} occurrence={occurrence} chatId="chat" draft={draft} expanded={state.expanded} ready={state.ready} available={state.available} reconciliation="ready" registration={registration} onExpand={() => { state.expanded = true; }} prepareSubmission={prepare} send={async () => { throw Error("interceptors must not be bypassed"); }} {...(options.onMicAvailable ? { onMicAvailable: options.onMicAvailable } : {})} />);
   await render();
   const submit = async () => { await act(async () => { (document.querySelector('[data-testid="practice-send"]') as HTMLElement).click(); }); };
   return { state, draft, render, submit, get editorProps() { return editorProps; }, replaceRegistration(next?: ProblemRendererRegistration) { registration = next; } };
@@ -152,6 +152,46 @@ test("practice dock orders statement/editor/thinking, submits separately and ret
   await f.submit();
   assert.deepEqual(f.state.inputs, [{ type: "plugin-problem-submission", problemId: "problem-one", occurrence, submission: "initial code", thinking: "original thinking" }]);
   assert.deepEqual(f.draft.submission, { status: "ready", value: "initial code" }); assert.equal(f.draft.thinking, "");
+});
+
+test("a problem with showThinking false has no thinking box, still submits, and sends no thinking", async () => {
+  const f = await fixture({ snapshot: { ...snapshot, showThinking: false } });
+  assert.equal(document.querySelector('[data-testid="practice-thinking-field"]') === null, true);
+  assert.equal(document.querySelector('[data-testid="practice-dock"] textarea:not(#code-editor)') === null, true);
+  assert.equal(document.querySelector('[data-testid="practice-send"]')?.textContent?.trim(), "Submit");
+  await f.submit();
+  assert.deepEqual(f.state.inputs, [{ type: "plugin-problem-submission", problemId: "problem-one", occurrence, submission: "initial code" }]);
+  assert.equal(f.draft.thinking, "original thinking", "a hidden box never touches the thinking draft");
+});
+
+test("dictation goes to the editor when the thinking box is hidden, and to the thinking box otherwise", async () => {
+  const { appendToPrimaryInput } = await import("../components/dictation.tsx");
+  const heard: string[] = [];
+  const hidden = await fixture({ snapshot: { ...snapshot, showThinking: false }, appendTranscript: text => { heard.push(text); } });
+  await act(async () => { appendToPrimaryInput("spoken words"); });
+  assert.deepEqual(heard, ["spoken words"]);
+  assert.equal(hidden.draft.thinking, "original thinking");
+  await cleanup?.(); restore?.(); cleanup = undefined; restore = undefined;
+  const shown = await fixture({ appendTranscript: text => { heard.push(text); } });
+  await act(async () => { appendToPrimaryInput("more words"); });
+  assert.deepEqual(heard, ["spoken words"]);
+  assert.equal(shown.draft.thinking, "original thinking more words");
+});
+
+test("the host mic is unavailable under a problem with a hidden thinking box whose editor takes no speech", async () => {
+  const reports: boolean[] = [];
+  const teardown = async () => { await cleanup?.(); restore?.(); cleanup = undefined; restore = undefined; };
+  await fixture({ snapshot: { ...snapshot, showThinking: false }, onMicAvailable: available => { reports.push(available); } });
+  assert.equal(reports.at(-1), false, "hidden box, no speech: the mic is off");
+  await teardown();
+  assert.equal(reports.at(-1), false, "unmounting reports it off");
+  reports.length = 0;
+  await fixture({ snapshot: { ...snapshot, showThinking: false }, appendTranscript() {}, onMicAvailable: available => { reports.push(available); } });
+  assert.equal(reports.at(-1), true, "hidden box, an editor that takes speech: the mic is on");
+  await teardown();
+  reports.length = 0;
+  await fixture({ onMicAvailable: available => { reports.push(available); } });
+  assert.equal(reports.at(-1), true, "a thinking box takes the dictation");
 });
 
 test("collapse and busy reconciliation preserve the current editor generation and structured draft", async () => {

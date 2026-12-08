@@ -584,6 +584,8 @@ export function Chat({
 	const unreadablePlugin = pluginQuestionCallsOf(canonicalMessages).find(call => call.status === "unreadable");
 	const pluginOwnsDock = !!pendingPlugin || !!unreadablePlugin;
 	const [pluginMicAvailable, setPluginMicAvailable] = useState(false);
+	// A plugin problem with its thinking box hidden owns the mic as a plugin question does (see PluginProblemDock).
+	const [problemMicAvailable, setProblemMicAvailable] = useState(false);
 	const pluginProblemIdentity = activeProblemOf(canonicalMessages)?.pluginProblem?.problemId;
 	const pluginCanonicalIdentity = pendingPlugin?.questionId ?? (unreadablePlugin ? pluginQuestionOccurrenceKey(unreadablePlugin.occurrence) : pluginProblemIdentity ?? null);
 	useEffect(() => {
@@ -826,10 +828,10 @@ export function Chat({
 			return { type: "plugin-problem-submission", submission: raw.submission, submissionImages: [], thinking: { text: raw.thinking ?? "", images: [] } };
 		}, () => isCurrent() && !busyRef.current && activeProblemOf(submissionLive.current.nativeMessages)?.pluginProblem?.problemId === original.problemId, async (prepared, attempt) => {
 			if (prepared.type !== "plugin-problem-submission") return false;
-			const images = { ...(prepared.submissionImages.length ? { submission: prepared.submissionImages } : {}), ...(prepared.thinking.images.length ? { thinking: prepared.thinking.images } : {}) };
+			const images = { ...(prepared.submissionImages.length ? { submission: prepared.submissionImages } : {}), ...(original.showThinking !== false && prepared.thinking.images.length ? { thinking: prepared.thinking.images } : {}) };
 			attempt.deliver();
 			return send({ type: "plugin-problem-submission", problemId: original.problemId, occurrence, submission: prepared.submission as Extract<ChatInput, { type: "plugin-problem-submission" }>["submission"],
-				thinking: prepared.thinking.text, ...(Object.keys(images).length ? { images } : {}),
+				...(original.showThinking === false ? {} : { thinking: prepared.thinking.text }), ...(Object.keys(images).length ? { images } : {}),
 			}, () => { onAccepted(); attempt.accepted(); }, undefined, attempt.refused);
 		});
 	};
@@ -1002,11 +1004,12 @@ export function Chat({
 		];
 	}, []);
 	useFieldCycle(cycleChatFields);
+	const micUnavailable = (pluginOwnsDock && !pluginMicAvailable) || (activeProblem?.pluginProblem?.showThinking === false && !problemMicAvailable);
 	const recording = useDictation({
 		// Ref-first (see textRef): the join is computed from the mirror so a
 		// send resuming after `await finish()` reads the dictated tail.
 		append: (t) => { if (!pluginOwnsDock) applyText(joinDictation(textRef.current, t)); },
-		disabled: pluginOwnsDock && !pluginMicAvailable,
+		disabled: micUnavailable,
 	});
 	const dictation: Dictation = { ...recording,
 		phase: recording.destinationId === "main" ? recording.phase : "idle",
@@ -1051,7 +1054,7 @@ export function Chat({
 		// Plugin editors own opaque answer/submission values. Only host Thinking
 		// is safe helper context; read its live draft without introspecting the renderer.
 		if (pendingPlugin) return pendingPlugin.showThinking ? pluginQuestionDraft(pendingPlugin).thinking : "";
-		if (activeProblem?.pluginProblem) return pluginProblemDraft(activeProblem.pluginProblem).thinking;
+		if (activeProblem?.pluginProblem) return activeProblem.pluginProblem.showThinking === false ? "" : pluginProblemDraft(activeProblem.pluginProblem).thinking;
 		return workingRef.current;
 	});
 	const sideNavigation = useRef(0);
@@ -2130,7 +2133,7 @@ export function Chat({
 						snapshot: activeProblem.pluginProblem, occurrence: activeProblemOccurrence, chatId, draft: pluginProblemDraft(activeProblem.pluginProblem),
 						available: pluginProblemAvailability?.problemId === activeProblem.pluginProblem.problemId && pluginProblemAvailability.status === "available",
 						ready: !busy && !compacting && reconciliation === "ready", reconciliation: activeProblemOf(canonicalMessages)?.pluginProblem?.problemId === activeProblem.pluginProblem.problemId ? reconciliation : "syncing",
-						prepareSubmission: preparePluginProblem, send, preparing: submissionRunner.occupied, compactionRunning: compacting, onEscape: dictation.cancel,
+						prepareSubmission: preparePluginProblem, send, preparing: submissionRunner.occupied, compactionRunning: compacting, onEscape: dictation.cancel, onMicAvailable: setProblemMicAvailable,
 					} : undefined}
 					compactionRunning={compacting}
 					onSubmitThinking={submitThinking}
@@ -2148,7 +2151,7 @@ export function Chat({
 					cliContextWindow={cliContextWindowOf(nativeMessages)}
 					pricing={pricing}
 					onReserve={setDockReserve}
-					dictationSlot={<DictationBar dictation={dictation} disabled={pluginOwnsDock && !pluginMicAvailable} />}
+					dictationSlot={<DictationBar dictation={dictation} disabled={micUnavailable} />}
 					dictationCancel={dictation.cancel}
 					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
 					setupCta={

@@ -46,6 +46,9 @@ export interface PluginProblemTypeDefinition<Q extends TSchema = TSchema, S exte
   /** Optional session-kind filter for offering the tool; absent offers it in every
    * session kind. Already-posed problems stay answerable regardless. */
   sessionKinds?: ChatKind[];
+  /** Whether the dock shows the host's thinking box under the editor. Absent or true shows it;
+   * false hides it, and the submission then carries an empty `thinking`. Saved with each pose. */
+  showThinking?: boolean;
   validateProblem?: (context: PluginProblemValidationContext<Static<Q>>) => undefined | string[];
   validateSubmission?: (context: PluginProblemSubmissionValidationContext<Static<Q>, Static<S>>) => undefined | string[];
   processSubmission?: (context: PluginProblemProcessingContext<Static<Q>, Static<S>>) => JsonValue | Promise<JsonValue>;
@@ -92,6 +95,8 @@ export interface PluginProblemSnapshot {
   submissionSchema: TSchema;
   requiresSubmissionRefinement: boolean;
   requiresProcessing: boolean;
+  /** Present only as false, for a type that hides the thinking box; absent shows it. */
+  showThinking?: false;
 }
 export interface PluginProblemSubmission {
   kind: "plugin-problem-submission";
@@ -114,7 +119,7 @@ export type NativePluginProblemDefinition = Omit<PluginProblemTypeDefinition, "v
 };
 function questionAdapter(definition: PluginProblemTypeDefinition) {
   return { id: definition.id, label: definition.label, contractVersion: definition.contractVersion,
-    incompatibleContractVersions: definition.incompatibleContractVersions, showThinking: true,
+    incompatibleContractVersions: definition.incompatibleContractVersions, showThinking: definition.showThinking === undefined ? true : definition.showThinking,
     probe: definition.tool, questionSchema: definition.problemSchema, answerSchema: definition.submissionSchema,
     validateQuestion: definition.validateProblem as never, validateAnswer: definition.validateSubmission as never,
     gradeAnswer: definition.processSubmission as never };
@@ -124,6 +129,7 @@ export function preparePluginProblemType<Q extends TSchema, S extends TSchema>(d
   return freezePluginQuestionValue({ id: prepared.id, label: prepared.label, contractVersion: prepared.contractVersion,
     ...(prepared.incompatibleContractVersions ? { incompatibleContractVersions: prepared.incompatibleContractVersions } : {}),
     tool: prepared.probe!, problemSchema: prepared.questionSchema as Q, submissionSchema: prepared.answerSchema as S,
+    ...(prepared.showThinking === false ? { showThinking: false } : {}),
     ...(definition.sessionKinds !== undefined ? { sessionKinds: prepareSessionKindFilter(definition.sessionKinds) } : {}),
     ...(definition.validateProblem ? { validateProblem: definition.validateProblem } : {}),
     ...(definition.validateSubmission ? { validateSubmission: definition.validateSubmission } : {}),
@@ -188,7 +194,8 @@ function readProblemSnapshot(value: unknown): PluginProblemSnapshot | null {
     copy.submissionSchema = fields.submissionSchema as TSchema;
     if (!copy || copy.protocolVersion !== 1 || typeof copy.problemId !== "string" || !copy.problemId.trim() ||
       typeof copy.pluginId !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(copy.pluginId) ||
-      typeof copy.requiresSubmissionRefinement !== "boolean" || typeof copy.requiresProcessing !== "boolean") return null;
+      typeof copy.requiresSubmissionRefinement !== "boolean" || typeof copy.requiresProcessing !== "boolean" ||
+      (copy.showThinking !== undefined && typeof copy.showThinking !== "boolean")) return null;
     const definition = preparePluginProblemType({ id: copy.typeId, label: copy.label, contractVersion: copy.contractVersion,
       tool: { toolName: "saved_problem", description: "Saved problem" }, problemSchema: copy.problemSchema, submissionSchema: copy.submissionSchema });
     const accepted = validatePluginProblemInput(definition, { chatId: "", input: copy.input });
@@ -196,7 +203,8 @@ function readProblemSnapshot(value: unknown): PluginProblemSnapshot | null {
     return copyImmutableData({ protocolVersion: 1, problemId: copy.problemId, pluginId: copy.pluginId,
       typeId: definition.id, label: definition.label, contractVersion: definition.contractVersion, input: accepted.value,
       problemSchema: definition.problemSchema, submissionSchema: definition.submissionSchema,
-      requiresSubmissionRefinement: copy.requiresSubmissionRefinement, requiresProcessing: copy.requiresProcessing });
+      requiresSubmissionRefinement: copy.requiresSubmissionRefinement, requiresProcessing: copy.requiresProcessing,
+      ...(copy.showThinking === false ? { showThinking: false } : {}) });
   } catch { return null; }
 }
 export function validatePluginProblemSubmission(snapshot: PluginProblemSnapshot, context: { chatId: string; submission: unknown }, definition?: PluginProblemTypeDefinition): PluginQuestionValidationResult<JsonValue> {

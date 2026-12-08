@@ -53,6 +53,9 @@ export interface PracticeDockProps {
 		onThinkingChange(value: string): void;
 		ready: boolean;
 		prepare: PrepareThinkingSubmission;
+		/** False hides the thinking box; dictation then goes to `appendTranscript`. Absent shows it. */
+		showThinking?: boolean;
+		appendTranscript?(text: string): void | Promise<void>;
 	};
 	hasPendingInput?: boolean;
 	preparing?: boolean;
@@ -76,6 +79,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 	// discipline): a submit resuming after `await finishDictation()` reads
 	// the tail, never a stale closure.
 	const thinkingRef = useRef(thinking); thinkingRef.current = thinking;
+	const showThinking = customInput?.showThinking !== false;
 	const editRevision = useRef(0);
 	useLayoutEffect(() => {
 		if (!viewReader) return;
@@ -87,6 +91,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 	useDictationTarget(
 		useCallback(
 			(t: string) => {
+				if (custom.current?.showThinking === false) { void custom.current.appendTranscript?.(t); return; }
 				const v = joinDictation(thinkingRef.current, t);
 				thinkingRef.current = v; editRevision.current++;
 				setThinking(v);
@@ -158,9 +163,10 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 			{/* The learner's half: Enter SENDS (owner round 2, 2026-10-05);
 			    Shift+Enter makes a newline — less to decide about. */}
 			<div
-				data-testid="practice-thinking-field"
-				className="m-1.5 rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
+				data-testid={showThinking ? "practice-thinking-field" : undefined}
+				className={showThinking ? "m-1.5 rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50" : "m-1.5"}
 			>
+				{showThinking && <>
 				<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 					YOUR THINKING
 				</div>
@@ -193,6 +199,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 						"field-sizing-content lh-input max-h-64 min-h-16 w-full resize-none bg-transparent px-2.5 pb-2 outline-none placeholder:text-muted-foreground",
 					)}
 				/>
+				</>}
 				{/* The submit row (owner round 4, 2026-10-05): IDENTICAL to the
 				    question dock's — hint left, the SAME Button (h-9, px-3.5),
 				    one p-1 row. Corner radii concentric: shell 16 − m-1.5 (6) =

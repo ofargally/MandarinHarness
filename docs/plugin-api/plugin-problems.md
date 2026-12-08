@@ -447,6 +447,7 @@ export interface PluginProblemSnapshot {
     submissionSchema: TSchema;
     requiresSubmissionRefinement: boolean;
     requiresProcessing: boolean;
+    showThinking?: false;
 }
 ```
 
@@ -465,6 +466,7 @@ export interface PluginProblemSnapshot {
 - [submissionSchema](#pluginproblemsnapshot-submissionschema)
 - [requiresSubmissionRefinement](#pluginproblemsnapshot-requiressubmissionrefinement)
 - [requiresProcessing](#pluginproblemsnapshot-requiresprocessing)
+- [showThinking](#pluginproblemsnapshot-showthinking)
 
 ### PluginProblemSnapshot protocolVersion
 
@@ -530,6 +532,14 @@ requiresSubmissionRefinement: boolean;
 
 ```ts
 requiresProcessing: boolean;
+```
+
+### PluginProblemSnapshot showThinking
+
+Present only as false, for a type that hides the thinking box; absent shows it.
+
+```ts
+showThinking?: false;
 ```
 
 ## PluginProblemSubmission
@@ -709,6 +719,7 @@ export interface PluginProblemTypeDefinition<Q extends TSchema = TSchema, S exte
     problemSchema: Q;
     submissionSchema: S;
     sessionKinds?: ChatKind[];
+    showThinking?: boolean;
     validateProblem?: (context: PluginProblemValidationContext<Static<Q>>) => undefined | string[];
     validateSubmission?: (context: PluginProblemSubmissionValidationContext<Static<Q>, Static<S>>) => undefined | string[];
     processSubmission?: (context: PluginProblemProcessingContext<Static<Q>, Static<S>>) => JsonValue | Promise<JsonValue>;
@@ -729,6 +740,7 @@ export interface PluginProblemTypeDefinition<Q extends TSchema = TSchema, S exte
 - [problemSchema](#pluginproblemtypedefinition-problemschema)
 - [submissionSchema](#pluginproblemtypedefinition-submissionschema)
 - [sessionKinds](#pluginproblemtypedefinition-sessionkinds)
+- [showThinking](#pluginproblemtypedefinition-showthinking)
 - [validateProblem](#pluginproblemtypedefinition-validateproblem)
 - [validateSubmission](#pluginproblemtypedefinition-validatesubmission)
 - [processSubmission](#pluginproblemtypedefinition-processsubmission)
@@ -797,6 +809,15 @@ session kind. Already-posed problems stay answerable regardless.
 
 ```ts
 sessionKinds?: ChatKind[];
+```
+
+### PluginProblemTypeDefinition showThinking
+
+Whether the dock shows the host's thinking box under the editor. Absent or true shows it;
+false hides it, and the submission then carries an empty `thinking`. Saved with each pose.
+
+```ts
+showThinking?: boolean;
 ```
 
 ### PluginProblemTypeDefinition validateProblem
