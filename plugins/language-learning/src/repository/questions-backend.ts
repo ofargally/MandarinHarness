@@ -88,10 +88,11 @@ export function correctionSceneType({ ctx, store, languageChat }: QuestionsConte
   });
 }
 
-/** The host-facing parts of a practice problem type: its id, label, contract version, tool and schemas. */
-type PracticeProblemDefinition = Pick<Parameters<PluginBackendContext["registerProblemType"]>[0], "id" | "label" | "contractVersion" | "tool" | "problemSchema" | "submissionSchema">;
+/** The host-facing parts of a practice problem type: its id, label, contract version, tool, schemas, and whether the
+ * dock shows the thinking box. */
+export type PracticeProblemDefinition = Pick<Parameters<PluginBackendContext["registerProblemType"]>[0], "id" | "label" | "contractVersion" | "tool" | "problemSchema" | "submissionSchema" | "showThinking">;
 /** A practice problem type's own checks and processing. */
-interface PracticeProblemChecks<Payload, Submission> {
+export interface PracticeProblemChecks<Payload, Submission> {
   /** The refusal of a pose outside a language practice session. */
   practiceOnly: string;
   /** Authoring problems of a pose in a practice chat of `language`; `target` checks a declared target like target, each
@@ -115,7 +116,8 @@ export function createPracticeProblems(ctx: Pick<PluginBackendContext, "manifest
   let key = JSON.stringify(kinds);
   const place = (entry: Entry) => { entry.off?.(); entry.off = undefined; if (kinds.length) entry.off = ctx.registerProblemType(entry.make(kinds)); };
   return {
-    registerPracticeProblem<Payload, Submission>(definition: PracticeProblemDefinition, checks: PracticeProblemChecks<Payload, Submission>): void {
+    /** Returns its removal: the type is released at once and no later sync registers it again. */
+    registerPracticeProblem<Payload, Submission>(definition: PracticeProblemDefinition, checks: PracticeProblemChecks<Payload, Submission>): () => void {
       const entry: Entry = { make: sessionKinds => ({
         ...definition,
         sessionKinds,
@@ -133,6 +135,13 @@ export function createPracticeProblems(ctx: Pick<PluginBackendContext, "manifest
       } as Parameters<PluginBackendContext["registerProblemType"]>[0]) };
       entries.push(entry);
       place(entry);
+      return () => {
+        const at = entries.indexOf(entry);
+        if (at < 0) return;
+        entries.splice(at, 1);
+        entry.off?.();
+        entry.off = undefined;
+      };
     },
     /** Registers every practice problem type for the practice kinds of these languages, when they changed. */
     sync(languages: readonly string[]): void {

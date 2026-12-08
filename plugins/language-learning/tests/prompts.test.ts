@@ -11,13 +11,13 @@ import { languageKinds } from "../src/repository/sessions/kinds.ts";
 const HASHES: Record<string, string> = {
   "base.md": "75481040ed1bb1e67b6132fcf7b2515f945e21aca9a3aa18d947ea97e7fd0255",
   "formatting.md": "c4e9d0b4030ede0301d615725d2d474a52efd776cbca86bb1a2b0ad6d032879a",
-  "practice-base.md": "1b513dee81d94ade403740d1308cfef5c2a09515fbeaa6827dc04e9d2c9a6aef",
-  "practice-session.md": "119c5ac3d8f4b515bd0bdfcb4737256a76e6ad0e6cf6f0edfa47c5e48229d552",
+  "practice-base.md": "10dd319ffbfc1352e00e3dee5676b635add9e82ff00a0a6bef0a74d027e34328",
+  "practice-session.md": "97439611fee616539e0e990ec79e4f291211fe969cd29b27b770f97503c01cd5",
   "prober.md": "5ecff68b0c44b82ec74a6eb16c33ff43cd18cc550768513e9c8c96ea9c7dddd1",
-  "question-tools.md": "c0d4e78d453baf5b306574b3c666514ab3c56ddab9165a1db3e1dce878a3de60",
+  "question-tools.md": "741146d39a8dc681dc08b938b1d97a9ea96d1935d8327724e5a72e28dcbeac05",
   "teacher-grammar.md": "1f98722e1175c7eedf2e29fd5749487ae8e2917b2d7f17f813840ee290ab89bf",
   "teacher-method.md": "60b6a1a114920ebdae0b19cff270a0c0d1ce7f35a0485c5ddfba01007afb3fe1",
-  "teacher-questions.md": "856dc5a7efda2817fa4091f910996c94d72b4e3fd458cb6fa06fd41c5ddb6ece",
+  "teacher-questions.md": "ae55691cc4e31315781b628a66fb1d47f775d8701f268f8f862265ea403a88f9",
   "teacher-teaching.md": "541c7037befc0f08d31c98eae26e03c3bb3777ed3baf32a602f561d3b25f8d26",
   "thinking.md": "214792f401468eff2a11832879ed548e9d8dbcedfbe4f4c55806c9305e2d1257",
   "voice.md": "e3d2828aef327befde0f494123254f5c9f16ac10efe256f3baa2d5cfaa53b62c",
@@ -154,4 +154,10 @@ it("the general texts carry no example from one language: the examples live in t
 it("keeps the region line and Taiwan's note equal to the pinned text", () => {
   assert.equal(createHash("sha256").update(REGION_LINE, "utf8").digest("hex"), "244b85bee1062ba14db111a73eaec11d803a16366043dfecf32f0f42ed9cc7e7");
   assert.equal(profileOf("zh")!.regions.find(region => region.code === "TW")?.note, "Write traditional characters.");
+});
+
+it("the practice prompt names the speaking tool, the spoken forms and next_spoken", () => {
+  const text = phasePrompt("practice", "Spanish").flatMap(part => "text" in part ? [part.text] : []).join("\n");
+  for (const name of ["`speaking`", "`next_spoken`", "`say_translate`", "`say_reply`", "`say_own`", "`say_repeat`", "`say_read`"]) assert.ok(text.includes(name), name);
+  assert.ok(text.includes("Never pose two speaking questions in a row."));
 });

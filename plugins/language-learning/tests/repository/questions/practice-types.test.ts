@@ -80,3 +80,44 @@ it("a hinge tap on a token marked new and a dictogloss word marked new pass \"ne
   assert.deepEqual(dictogloss.codeObservations!(passage, { status: "answered", rebuild: "x" }, []).map(o => o.entry),
     [{ form: "ذهب", meaning: "gold", new: true }, { form: "خاتم", meaning: "ring" }, { id: 4 }]);
 });
+
+it("passes the saved processing result to answerText; the four other types read nothing from it", () => {
+  const drill = practiceType(DRILL_TYPE_ID)!;
+  assert.equal(drill.answerText(drill.read(typed)!, { status: "answered", text: "碗" }, { anything: true }), "碗");
+});
+
+it("describes the speaking practice question: its question type, declared words, one key at the task's spoken form, take 1 as the answer text, thinking as context", () => {
+  const speaking = practiceType("speaking_practice")!;
+  assert.ok(speaking, "practiceType finds it");
+  assert.equal(speaking.thinking, "context");
+  const target = [{ id: 3 }, { form: "café", meaning: "coffee" }];
+  const tasks: [string, string][] = [["read_aloud", "say_read"], ["repeat", "say_repeat"], ["translate", "say_translate"], ["reply", "say_reply"], ["use_word", "say_own"]];
+  const processing = { modality: "speaking", task: "translate", outcome: "answered", take1: { heard: "Quiero un café", targets: [] } };
+  for (const [task, form] of tasks) {
+    const payload = { task, target, language: "es", sentence: "Quiero un café." };
+    const read = speaking.read(payload)!;
+    assert.ok(read, task);
+    assert.equal(speaking.questionType(read), "speaking");
+    assert.deepEqual(speaking.declared(payload), target);
+    assert.deepEqual(speaking.judged(read, { status: "answered" }), { key: "all", form, target }, task);
+    assert.deepEqual(speaking.judged(read, { status: "dont_know" }), { key: "all", form, target }, task);
+    assert.equal(speaking.judged(read, { status: "skipped" }), null, task);
+  }
+  const read = speaking.read({ task: "translate", target, language: "es", sentence: "Quiero un café." })!;
+  assert.equal(speaking.read({ task: "describe", target }), null, "an unknown task");
+  assert.equal(speaking.read({ task: "translate" }), null, "no target");
+  assert.equal(speaking.answerText(read, { status: "answered" }, processing), "Quiero un café");
+  assert.equal(speaking.answerText(read, { status: "answered" }, { ...processing, take1: { heard: " ", targets: [] } }), "(nothing heard)");
+  assert.equal(speaking.answerText(read, { status: "answered" }, undefined), null, "a processing error: no evidence");
+  assert.equal(speaking.answerText(read, { status: "dont_know" }, { modality: "speaking", task: "translate", outcome: "dont_know" }), '(pressed "I don\'t know")');
+  assert.equal(speaking.dontKnow({ status: "dont_know" }), true);
+  assert.equal(speaking.dontKnow({ status: "answered" }), false);
+  assert.equal(speaking.codeHelp(read, { status: "answered" }, processing), false);
+  assert.deepEqual(speaking.codeObservations!(read, { status: "dont_know" }, []), [
+    { entry: { id: 3 }, quote: '(pressed "I don\'t know")', claim: "dont_know" },
+    { entry: { form: "café", meaning: "coffee" }, quote: '(pressed "I don\'t know")', claim: "dont_know" },
+  ]);
+  assert.deepEqual(speaking.codeObservations!(read, { status: "answered" }, []), []);
+  assert.deepEqual(speaking.spoken!(read, { ...processing, take1: { heard: "Quiero un café", targets: [{ word: "x", result: "heard", lookedFor: "x" }, { word: "café", result: "not heard", lookedFor: "café" }] } }),
+    [{ entry: { id: 3 }, result: "heard", lookedFor: "x" }, { entry: { form: "café", meaning: "coffee" }, result: "not heard", lookedFor: "café" }]);
+});

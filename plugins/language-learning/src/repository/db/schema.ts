@@ -1,16 +1,20 @@
 /** SQLite schema for the language repository. Versioned by PRAGMA user_version. */
+import { SPOKEN_FORMS } from "../ladder/spoken-form-list.ts";
+
 export const SCHEMA_VERSION = 1;
 
-/** The form of the question an observation answers: a drill form, or the kind of a typed task. NULL for answers with
- * no form. */
-const QUESTION_FORMS = ["read_pick", "hear_pick", "write_cued", "hear_type", "write_free", "own_sentence", "recall", "construction"] as const;
+/** The form of the question an observation answers: a drill form, the kind of a typed task, or a spoken form. NULL
+ * for answers with no form. Checked in code, not in SQL. */
+export const QUESTION_FORMS = ["read_pick", "hear_pick", "write_cued", "hear_type", "write_free", "own_sentence", "recall", "construction", ...SPOKEN_FORMS] as const;
 
 /** The type of question an answer was given to: a drill, a lesson question, a drill that plays a dialogue, a
- * dictogloss, a hinge reading question or a story turn. Checked in code, not in SQL, so a later type needs no table
- * rebuild. */
-export const QUESTION_TYPES = ["drill", "lesson", "dialogue", "dictogloss", "hinge_reading", "story_relay"] as const;
+ * dictogloss, a hinge reading question, a story turn or a speaking question. Checked in code, not in SQL, so a later
+ * type needs no table rebuild. */
+export const QUESTION_TYPES = ["drill", "lesson", "dialogue", "dictogloss", "hinge_reading", "story_relay", "speaking"] as const;
 export type QuestionType = typeof QUESTION_TYPES[number];
 
+/** Stands in for the learner's words when they pressed "I don't know" on a question, so the press can be quoted. */
+export const DONT_KNOW_MARKER = '(pressed "I don\'t know")';
 /** The quote saved with "asked the meaning" when the learner taps a word of a hinge reading text. The store does not
  * read such a tap as the learner saying they don't know the word. */
 export const HINGE_TAP_QUOTE = "(tapped the word for its meaning)";
@@ -45,7 +49,8 @@ CREATE TABLE observation (
   chat_id     TEXT NOT NULL,
   message_id  TEXT NOT NULL,
   occurred_at TEXT NOT NULL,
-  question_form TEXT CHECK (question_form IN (${QUESTION_FORMS.map(form => `'${form}'`).join(",")})),
+  -- One of QUESTION_FORMS, checked in code; null for answers with no form.
+  question_form TEXT,
   -- One of QUESTION_TYPES, checked in code; null for answers to no question.
   question_type TEXT,
   CHECK ( (claim IS NOT NULL AND modality IS NULL AND task IS NULL AND help IS NULL AND outcome IS NULL)

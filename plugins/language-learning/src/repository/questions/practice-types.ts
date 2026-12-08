@@ -1,8 +1,11 @@
 /** Every practice question type is described once, here, by a descriptor. The readers
  * of saved chats (first answer, retest, declared words, labels, the first-answer rule) look a problem's type up by its
  * type id and read the descriptor; none of them tests for one type id. */
-import { HINGE_TAP_QUOTE, type QuestionType } from "../db/schema.ts";
+import { DONT_KNOW_MARKER, HINGE_TAP_QUOTE, type QuestionType } from "../db/schema.ts";
 import type { Claim } from "../sessions/settings.ts";
+import { TASK_FORMS, type LadderForm } from "../ladder/spoken-forms.ts";
+import { spokenAnswerText, spokenDontKnowClaims, spokenTargets, type SpokenTarget } from "./spoken-evidence.ts";
+import { SPEAKING_PRACTICE_TYPE_ID, TASKS, type SpeakingAnswer, type SpeakingPayload, type TaskId } from "../../speech/speaking-contract.ts";
 import { DRILL_FORMS, DRILL_TYPE_ID, type DrillForm, type DrillPayload, type DrillSubmission } from "./drill.ts";
 import { STORY_FORMS, STORY_TYPE_ID, type StoryForm, type StoryPayload, type StorySubmission } from "./story-relay.ts";
 import { HINGE_TYPE_ID, isWordToken, namedSpan, type HingePayload, type HingeTargetEntry, type HingeSubmission } from "./hinge-reading.ts";
@@ -14,7 +17,7 @@ import { object } from "./json.ts";
 /** One group of the words a submission judges, all at one form: the whole drill, one hinge question, the whole rebuild,
  * one story turn. `key` names the group inside its problem; the first answer counts per key. `target` holds the
  * group's declared entries, in the declared `target` shape. */
-export type JudgedEntry = { key: string; form: DrillForm; target: unknown };
+export type JudgedEntry = { key: string; form: LadderForm; target: unknown };
 
 /** An observation the code writes on a submission that judges words, where the extractor gives none (a word left
  * out of a rebuild, a tapped meaning). The pipeline saves it with the submission's form and question type, only when no
@@ -56,10 +59,11 @@ export interface PracticeType<Payload = unknown, Submission = unknown> {
   /** The words this submission judges, at one form; null when it answers nothing (no audio, the text was shown). Such a
    * submission is no evidence at all, its thinking included, and it is never a key's first answer. */
   judged(payload: Payload, submission: Submission): JudgedEntry | null;
-  /** The learner's answer as the evidence the extractor may quote. Asked only of a submission that judges words. Null
-   * when the submission is its key's first answer but no evidence ("I don't know" on several words): nothing of it
-   * is quoted, its thinking included, and it carries no test, so nothing is saved from it. */
-  answerText(payload: Payload, submission: Submission): string | null;
+  /** The learner's answer as the evidence the extractor may quote. Asked only of a submission that judges words, with
+   * the processing result saved with it, when it has one. Null when the submission is its key's first answer but no
+   * evidence ("I don't know" on several words; a speaking answer whose processing failed): nothing of it is quoted,
+   * its thinking included, and it carries no test, so nothing is saved from it. */
+  answerText(payload: Payload, submission: Submission, processing?: unknown): string | null;
   /** "evidence": the learner's thinking is quotable, like the answer. "context": it is shown, never quoted. */
   thinking: "evidence" | "context";
   /** The learner pressed "I don't know": the first answer of its key owes a retest. */
@@ -79,6 +83,10 @@ export interface PracticeType<Payload = unknown, Submission = unknown> {
    * of it as said another way (the code then writes nothing on it), and a right answer on a judged word whose form is not
    * in the answer is saved wrong, unless the answer holds it typed in a romanization (then saved as heard). */
   rebuild?: true;
+  /** A speaking answer: the card's result on each target word of take 1, read from the saved processing (asked only of
+   * one that judges words and has answer text). The pipeline overrules the extractor's rows on those words with it, and
+   * the code writes a miss on each word the card read not heard. */
+  spoken?(payload: Payload, processing?: unknown): SpokenTarget[] | null;
 }
 
 const SLOW = 0.75;
@@ -93,8 +101,6 @@ export function slowPlaybackUsed(answer: unknown): boolean {
   return usedSlow(playback.playbackRates) || (Array.isArray(playback.lineReplays) && playback.lineReplays.some(replay => usedSlow((replay as { playbackRates?: unknown } | null)?.playbackRates)));
 }
 
-/** Stands in for the learner's words when they pressed "I don't know" on a question, so the press can be quoted. */
-export const DONT_KNOW_MARKER = '(pressed "I don\'t know")';
 
 
 /** The drill's one key: a drill judges all its words at once. */
@@ -236,8 +242,32 @@ const dictoglossPracticeType: PracticeType<DictoglossPayload, DictoglossSubmissi
   })),
 };
 
+/** A speaking question in practice. One judged key, every target word at the spoken form of its task; take 1 as the
+ * speech-to-text service wrote it down is the answer, read from the saved processing (the submission holds no
+ * transcript); "I don't know" is the press marker, with a dont_know claim on each target word; Skip judges nothing. The
+ * card hides the host's thinking box, so any thinking value is context, never evidence. Nothing on the card is help. A
+ * processing error leaves the answer with no evidence. */
+const speakingPracticeType: PracticeType<SpeakingPayload, SpeakingAnswer> = {
+  typeId: SPEAKING_PRACTICE_TYPE_ID,
+  read: payload => { const p = object(payload); return p && (TASKS as readonly unknown[]).includes(p.task) && Array.isArray(p.target) ? p as unknown as SpeakingPayload : null; },
+  questionType: () => "speaking",
+  declared: payload => { const p = object(payload); return p && "target" in p ? p.target : undefined; },
+  judged: (payload, submission) => {
+    const status = object(submission)?.status;
+    return status === "answered" || status === "dont_know" ? { key: DRILL_KEY, form: TASK_FORMS[payload.task as TaskId], target: payload.target } : null;
+  },
+  answerText: (payload, submission, processing) =>
+    (spokenTargets(payload.target, processing) === null ? null : spokenAnswerText(processing, object(submission)?.status === "dont_know")),
+  thinking: "context",
+  dontKnow: submission => object(submission)?.status === "dont_know",
+  codeHelp: () => false,
+  codeObservations: (payload, submission) => (object(submission)?.status === "dont_know" ? spokenDontKnowClaims(payload.target) : []),
+  spoken: (payload, processing) => spokenTargets(payload.target, processing),
+};
+
 const types = new Map<string, PracticeType>([[DRILL_TYPE_ID, drillPracticeType as PracticeType], [STORY_TYPE_ID, storyPracticeType as PracticeType],
-  [HINGE_TYPE_ID, hingePracticeType as PracticeType], [DICTOGLOSS_TYPE_ID, dictoglossPracticeType as PracticeType]]);
+  [HINGE_TYPE_ID, hingePracticeType as PracticeType], [DICTOGLOSS_TYPE_ID, dictoglossPracticeType as PracticeType],
+  [SPEAKING_PRACTICE_TYPE_ID, speakingPracticeType as PracticeType]]);
 
 /** The practice question type with this id, or undefined (another plugin's problem, or no id). */
 export function practiceType(typeId: unknown): PracticeType | undefined {

@@ -39,8 +39,9 @@ it("shows the auditor each ability's state on both ladders and the level range t
   h.store.markForReview([banco]);
   await h.pipeline.assessNow();
   const assess = h.calls.find(c => c.definitionId === "assess-v1")!;
-  assert.deepEqual(assess.input.abilities, { read_pick: "passed", write_cued: "passed", write_free: "passed", own_sentence: "passed", hear_pick: "not_tested", hear_type: "not_tested" });
-  assert.deepEqual(Object.keys(assess.input.abilities), ["read_pick", "write_cued", "write_free", "own_sentence", "hear_pick", "hear_type"], "both ladders, easiest first");
+  assert.deepEqual(assess.input.abilities, { read_pick: "passed", write_cued: "passed", write_free: "passed", own_sentence: "passed", hear_pick: "not_tested", hear_type: "not_tested",
+    say_read: "not_tested", say_repeat: "not_tested", say_translate: "not_tested", say_reply: "not_tested", say_own: "not_tested" });
+  assert.deepEqual(Object.keys(assess.input.abilities), ["read_pick", "write_cued", "write_free", "own_sentence", "hear_pick", "hear_type", "say_read", "say_repeat", "say_translate", "say_reply", "say_own"], "the three ladders, easiest first");
   assert.deepEqual(assess.input.level_range, { lowest: "understands", highest: "produces" });
   assert.match(assess.prompt, /"abilities"/);
   assert.match(assess.prompt, /"level_range"/);

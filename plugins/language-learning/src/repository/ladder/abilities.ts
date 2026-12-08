@@ -2,7 +2,8 @@
  * and writes through the store it is given. A track's steps are its abilities, hardest first; an answer is placed on
  * one ability by stepOf. */
 import type { Store } from "../db/store.ts";
-import { FORM_TESTS, type DrillForm } from "../questions/drill.ts";
+import type { DrillForm } from "../questions/drill.ts";
+import { formTest, isSpokenForm, type LadderForm } from "./spoken-forms.ts";
 import { studyDay } from "./scheduler.ts";
 import { LEVELS, type Level } from "./weights.ts";
 
@@ -18,7 +19,7 @@ export const DAY_START = 4;
 
 /** One answer, oldest first. `question_form` may be missing. */
 export type Attempt = { modality: string | null; task: string | null; outcome: string | null; help: string | null; question_form?: string | null };
-export type Step = { modality: string; task: string; form: DrillForm };
+export type Step = { modality: string; task: string; form: LadderForm };
 /** An answer with what the reliable rule reads: its time, id and question type. */
 export type AbilityAnswer = Attempt & { occurred_at: string; id: number; question_type?: string | null };
 
@@ -27,9 +28,13 @@ export type AbilityAnswer = Attempt & { occurred_at: string; id: number; questio
  * own_sentence are told apart; a typed recall task counts as write_cued and a sentence construction task as
  * write_free. A typed recall task answered with a meaning (modality read) is a reading recall, placed at read_pick. An answer with no saved form is placed by its modality and task, where write_free and own_sentence share
  * wrote/free_recall, so it reads as own_sentence. */
-export const trackStep = (form: DrillForm): Step => ({ modality: FORM_TESTS[form].modality, task: FORM_TESTS[form].task, form });
+export const trackStep = (form: LadderForm): Step => ({ modality: formTest(form).modality ?? "", task: formTest(form).task, form });
 export const WRITTEN = (["own_sentence", "write_free", "write_cued", "read_pick"] as const).map(trackStep);
 export const HEARD = (["hear_type", "hear_pick"] as const).map(trackStep);
+/** The spoken track, hardest first: use the word in a spoken sentence of one's own, in a spoken reply, say a sentence
+ * from its meaning, say back a sentence heard, read a sentence aloud. A spoken answer stands here by its question form
+ * only: there are no older spoken answers to place by modality and task. */
+export const SPOKEN = (["say_own", "say_reply", "say_translate", "say_repeat", "say_read"] as const).map(trackStep);
 
 /** Typed task kinds stand on the written track like these drill forms. */
 const KIND_STEPS: Record<string, DrillForm> = { recall: "write_cued", construction: "write_free" };
@@ -43,7 +48,7 @@ export function stepOf(track: readonly Step[], a: Attempt): number {
   if (a.task === "unprompted") return -1;
   const form = a.question_form === "recall" && a.modality === "read" ? "read_pick" : a.question_form ? KIND_STEPS[a.question_form] ?? a.question_form : null;
   if (form) return track.findIndex(s => s.form === form);
-  return track.findIndex(s => s.modality === a.modality && s.task === a.task);
+  return track.findIndex(s => !isSpokenForm(s.form) && s.modality === a.modality && s.task === a.task);
 }
 
 /** First match wins: reliable, passed, not passed yet (an answer is placed here, none passes it), not tested. */
@@ -54,7 +59,7 @@ export const STATE_VALUE = { not_tested: "not_tested", not_passed: "not_passed_y
 export type StateValue = (typeof STATE_VALUE)[AbilityState];
 
 export interface Ability {
-  form: DrillForm;
+  form: LadderForm;
   state: AbilityState;
   /** The newest unaided right answer placed at this ability itself, or null. */
   passedAt: string | null;
@@ -77,20 +82,24 @@ const isPass = (a: Attempt) => a.help === "none" && a.outcome === "right";
  * - Passed: by any unaided right answer placed here or harder, with any label, at any time; a miss never removes it.
  * - Counted: an unaided right answer placed here or harder, code-labelled (a question form), not
  *   earlier than `reliableSince`, and after the last miss here. With no `reliableSince`, nothing counts.
- * - Reliable: with RELIABLE_ANSWERS counted answers on RELIABLE_DAYS study days, in RELIABLE_TYPES question types.
- * - With `twoTypesSince` (the time the two-types rule turned on), an ability with no miss here at or
+ * - Reliable: with RELIABLE_ANSWERS counted answers on RELIABLE_DAYS study days, and in RELIABLE_TYPES question types
+ *   when `twoTypes` is on (the default). `twoTypes: false` drops the question-type condition and the `twoTypesSince`
+ *   carry-over below. The spoken track turns it off: a spoken form is only ever answered in a speaking question, which
+ *   saves the one question type "speaking", so a second type could never be met.
+ * - With `twoTypes` on and `twoTypesSince` (the time the two-types rule turned on), an ability with no miss here at or
  *   after that time is also reliable when its counted answers up to that time meet the rule without types: it keeps
  *   the "reliable" it had then until its next miss here. With no `twoTypesSince`, the full rule applies.
  * - Miss: an unaided wrong or partial answer placed here exactly, with any label, at any time. It
  *   restarts the count here only. */
 export function abilityStates(track: readonly Step[], answers: readonly AbilityAnswer[],
-  options: { reliableSince: string | undefined; twoTypesSince?: string | undefined }): Ability[] {
+  options: { reliableSince: string | undefined; twoTypes?: boolean; twoTypesSince?: string | undefined }): Ability[] {
   const since = options.reliableSince === undefined ? Infinity : Date.parse(options.reliableSince);
-  const typesSince = options.twoTypesSince !== undefined ? Date.parse(options.twoTypesSince) : undefined;
+  const twoTypes = options.twoTypes ?? true;
+  const typesSince = twoTypes && options.twoTypesSince !== undefined ? Date.parse(options.twoTypesSince) : undefined;
   const enoughAnswers = (counted: readonly AbilityAnswer[]) =>
     counted.length >= RELIABLE_ANSWERS && new Set(counted.map(a => studyDay(Date.parse(a.occurred_at), DAY_START))).size >= RELIABLE_DAYS;
   const enoughTypes = (counted: readonly AbilityAnswer[]) => new Set(counted.flatMap(a => (a.question_type ? [a.question_type] : []))).size >= RELIABLE_TYPES;
-  const reliable = (w: { counted: readonly AbilityAnswer[]; missedSinceTypes: boolean }) => (enoughAnswers(w.counted) && enoughTypes(w.counted))
+  const reliable = (w: { counted: readonly AbilityAnswer[]; missedSinceTypes: boolean }) => (enoughAnswers(w.counted) && (!twoTypes || enoughTypes(w.counted)))
     || (typesSince !== undefined && !w.missedSinceTypes && enoughAnswers(w.counted.filter(a => Date.parse(a.occurred_at) <= typesSince)));
   const work = track.map(s => ({ form: s.form, tested: false, passed: false, passedAt: null as string | null, openMissAt: null as string | null,
     lastMissAt: null as string | null, wasReliable: false, counted: [] as AbilityAnswer[], missedSinceTypes: false }));
@@ -124,19 +133,27 @@ export function abilityStates(track: readonly Step[], answers: readonly AbilityA
   });
 }
 
-/** A word's ability states on both tracks, each hardest first, as abilityStates gives them. */
-interface WordStates { written: Ability[]; heard: Ability[] }
+/** A word's ability states on the three tracks, each hardest first, as abilityStates gives them. The spoken track is
+ * read with `twoTypes: false` (see abilityStates). */
+interface WordStates { written: Ability[]; heard: Ability[]; spoken: Ability[] }
 
 export function wordStates(answers: readonly AbilityAnswer[], reliableSince: string | undefined, twoTypesSince?: string): WordStates {
-  return { written: abilityStates(WRITTEN, answers, { reliableSince, twoTypesSince }), heard: abilityStates(HEARD, answers, { reliableSince, twoTypesSince }) };
+  return { written: abilityStates(WRITTEN, answers, { reliableSince, twoTypesSince }), heard: abilityStates(HEARD, answers, { reliableSince, twoTypesSince }),
+    spoken: abilityStates(SPOKEN, answers, { reliableSince, twoTypes: false }) };
 }
 
-/** Every ability's state on both tracks, easiest first, keyed by form (the auditor's `abilities`). */
+/** Every ability's state on the three tracks, easiest first, keyed by form (the auditor's `abilities`): written,
+ * heard, then spoken. */
 export function stateValues(states: WordStates): Record<string, StateValue> {
   const out: Record<string, StateValue> = {};
-  for (const a of [...[...states.written].reverse(), ...[...states.heard].reverse()]) out[a.form] = STATE_VALUE[a.state];
+  for (const a of [...[...states.written].reverse(), ...[...states.heard].reverse(), ...[...states.spoken].reverse()]) out[a.form] = STATE_VALUE[a.state];
   return out;
 }
+
+/** A word's answers without the spoken ones: those given to a spoken form, and a word said on its own in a speaking
+ * answer (unprompted, spoken). Spoken answers never set a word's level range. */
+export const withoutSpoken = <A extends Attempt>(answers: readonly A[]): A[] =>
+  answers.filter(a => !isSpokenForm(a.question_form) && !(a.modality === "spoke" && a.task === "unprompted"));
 
 /** The lowest and the highest level a word's ladders allow. */
 export interface LevelBounds { lowest: Level; highest: Level }
@@ -144,7 +161,8 @@ export interface LevelBounds { lowest: Level; highest: Level }
 const RECALL = ["write_cued", "write_free", "own_sentence"] as const;
 const isPassed = (a: Ability | undefined) => a?.state === "passed" || a?.state === "reliable";
 
-/** `answers` are the word's answers, no claims; `claims` its claim values.
+/** `answers` are the word's answers, no claims; `claims` its claim values. Only the written and heard states and
+ * answers count: spoken answers are left out (withoutSpoken), so they never move the range.
  * - Floor: "recognizes" when any ability is passed; "understands" when write_cued or harder is passed, or hear_type is
  *   passed; "produces" when write_cued or harder is reliable. Else "unknown".
  * - Ceiling: "claimed" with no answer and a "knows" claim; "unknown" with no answer; "understands" when no answer is
@@ -156,7 +174,7 @@ export function levelBounds(states: WordStates, answers: readonly Attempt[], cla
   const lowest: Level = recall.some(a => a?.state === "reliable") ? "produces"
     : recall.some(isPassed) || isPassed(at("hear_type")) ? "understands"
     : [...states.written, ...states.heard].some(isPassed) ? "recognizes" : "unknown";
-  const highest: Level = answers.length === 0 ? (claims.includes("knows") ? "claimed" : "unknown")
+  const highest: Level = withoutSpoken(answers).length === 0 ? (claims.includes("knows") ? "claimed" : "unknown")
     : recall.every(a => !a || a.state === "not_tested") ? "understands"
     : !isPassed(at("write_cued")) ? "produces_with_help" : "produces";
   return { lowest, highest };

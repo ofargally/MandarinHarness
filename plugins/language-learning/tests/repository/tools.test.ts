@@ -3,11 +3,13 @@ import { it } from "node:test";
 import { Compile } from "typebox/compile";
 import { Store } from "../../src/repository/db/store.ts";
 import { HEARD, WRITTEN } from "../../src/repository/ladder/abilities.ts";
-import { HEARD_DONE, createTools, dueItems, dueState, fixedSince, hardestPassed, ladderView, lookup, nextHeard, nextTest } from "../../src/repository/tools.ts";
+import { HEARD_DONE, createTools, dueItems, dueState, fixedSince, hardestPassed, ladderPlace, ladderView, lookup, nextHeard, nextSpoken, nextTest } from "../../src/repository/tools.ts";
 import { DUE_DESCRIPTION, PRACTICE_NOTE, PROBER_NOTE, TOOL_NOTE } from "../../src/repository/sessions/instructions.ts";
 import { dayBounds, studyDay } from "../../src/repository/ladder/scheduler.ts";
 import { TARGET_DESCRIPTION, declaredField, validateDeclared } from "../../src/repository/questions/declare.ts";
-import { abilityStates, wordStates } from "../../src/repository/ladder/abilities.ts";
+import { SPOKEN, abilityStates, wordStates } from "../../src/repository/ladder/abilities.ts";
+import { DUE_WITHOUT_SPOKEN, ladderFixture } from "./ladder/ladder-fixture.ts";
+import { speakingPayload, speakingPose, speakingSubmit } from "./questions/speaking-fixtures.ts";
 import { tempDir, tempStore } from "./helpers.ts";
 import { formKey } from "../../src/repository/words/normalize.ts";
 import { fakeConclude, fakePose, fakeSubmit, withFakeType } from "./questions/fake-practice-type.ts";
@@ -398,12 +400,12 @@ it("lists the new question types in an ability's types: a dialogue and a story t
   assert.deepEqual(abilities.own_sentence, { state: "passed", types: ["story_relay"] });
 });
 
-it("describes due_items with its two tracks and the ability states, in the drafted wording", () => {
-  assert.equal(DUE_DESCRIPTION, "List the items in this chat's language that are due for practice, most overdue first. Each has an id, the state of each of its abilities (abilities), and the drill form to test it with next: next_test for writing and next_heard for hearing. The abilities, easiest first. In writing: read_pick (recognise it), write_cued (recall it with a cue), write_free (recall it without a cue), own_sentence (use it in a sentence of their own). By ear: hear_pick (recognise it by ear), hear_type (write down what they heard). Each state is not_tested (never asked), not_passed_yet (asked, never right without help), passed (right without help at least once) or reliable (right without help three times, on at least two days and in at least two question types, since the last miss at that ability, counting only answers given since this rule was added whose ability the app set; an ability that was reliable when the two-types rule began stays reliable until its next miss there). types lists the question types of the answers that count toward reliable: drill, dialogue, dictogloss, hinge_reading, story_relay or lesson. A right answer at a harder ability counts for the easier ones. A miss never removes a pass. The states never make an item due; they show where it stands. next_test is one step above the hardest written ability passed: write_cued when none is passed, or only read_pick. After a miss it stays at the missed ability until the learner passes it again. Once own_sentence is passed, next_test carries a note: have the learner use it in a sentence of their own in a new context, or test it against a near-twin (a word or phrase the learner could confuse it with; you choose the twin). next_heard follows the same rule by ear: hear_type when hear_pick at most is passed. It stays at hear_type until every heard ability is reliable, then reads \"heard forms reliable\". next_heard and the heard abilities are missing while audio cannot speak this language. In a practice session it also returns session: the items whose first answer in a question of this session was right without help (done), the ones whose first answer was wrong, partial, helped, \"I don't know\" or not read yet, and dictogloss words said another way, which still owe a retest (retest), and the ones handed out that no question has tested yet (to_do). A later question on an item replaces its earlier result. A question the learner dismissed, a dictogloss whose text they chose to see, and a hinge question left unanswered are not misses: their items stay due and owe no retest. Pass `limit` when the learner asks for a number of items. Pass `early` only when nothing is due and the learner asks to practise anyway.");
+it("describes due_items with its three tracks and the ability states, in the drafted wording", () => {
+  assert.equal(DUE_DESCRIPTION, "List the items in this chat's language that are due for practice, most overdue first. Each has an id, the state of each of its abilities (abilities), and the form to test it with next: next_test for writing, next_heard for hearing and next_spoken for speaking. The abilities, easiest first. In writing: read_pick (recognise it), write_cued (recall it with a cue), write_free (recall it without a cue), own_sentence (use it in a sentence of their own). By ear: hear_pick (recognise it by ear), hear_type (write down what they heard). Spoken: say_read (read a sentence with it aloud), say_repeat (say back a sentence with it they heard), say_translate (say a sentence with it from its meaning), say_reply (use it in a spoken reply), say_own (use it in a spoken sentence of their own). Each state is not_tested (never asked), not_passed_yet (asked, never right without help), passed (right without help at least once) or reliable (right without help three times, on at least two days and in at least two question types, since the last miss at that ability, counting only answers given since this rule was added whose ability the app set; an ability that was reliable when the two-types rule began stays reliable until its next miss there). A spoken ability is reliable after three right answers without help on at least two days, in any question type. types lists the question types of the answers that count toward reliable: drill, dialogue, dictogloss, hinge_reading, story_relay, speaking or lesson. A right answer at a harder ability counts for the easier ones. A miss never removes a pass. The states never make an item due; they show where it stands. next_test is one step above the hardest written ability passed: write_cued when none is passed, or only read_pick. After a miss it stays at the missed ability until the learner passes it again. Once own_sentence is passed, next_test carries a note: have the learner use it in a sentence of their own in a new context, or test it against a near-twin (a word or phrase the learner could confuse it with; you choose the twin). next_heard follows the same rule by ear: hear_type when hear_pick at most is passed. It stays at hear_type until every heard ability is reliable, then reads \"heard forms reliable\". next_spoken starts at say_translate. After a pass it goes one step up, to say_reply and then say_own, and stays at say_own. After a miss it stays at the missed ability until the learner passes it again. say_repeat and say_read are passed by any pass above them: use them as an easier follow-up right after a spoken miss. next_heard and the heard abilities are missing while audio cannot speak this language. next_spoken and the spoken abilities are missing while speaking questions are off or cannot be used in this language. In a practice session it also returns session: the items whose first answer in a question of this session was right without help (done), the ones whose first answer was wrong, partial, helped, \"I don't know\" or not read yet, and dictogloss words said another way, which still owe a retest (retest), and the ones handed out that no question has tested yet (to_do). A later question on an item replaces its earlier result. A question the learner dismissed, a speaking question they skipped, a dictogloss whose text they chose to see, and a hinge question left unanswered are not misses: their items stay due and owe no retest. Pass `limit` when the learner asks for a number of items. Pass `early` only when nothing is due and the learner asks to practise anyway.");
 });
 
 it("the practice note sends every question through its tool, the words a question tests in payload.target and a brought word by form and meaning, and names the session's retests as plain drills", () => {
-  assert.equal(PRACTICE_NOTE, "If you have the `due_items` tool, this is a tracked language practice session. Call it before the first question and again when you run out of items. Pose every question with its tool: `drill`, `story_relay`, `hinge_reading` or `dictogloss`; the `problem` tool is not available here. Put the words a question tests in `payload.target`, and leave the top-level `target` out: a due item by its id, a word the learner brings by its form and meaning, and a second word with the letters of a saved one by its form, its meaning and \"new\": true. Test each item with the form in its `next_test` or `next_heard` (a hinge reading tests `read_pick`), and use a new context every time. `due_items` also reports the items of this session that still owe a retest: bring each one back later in a new sentence, as a plain drill. If nothing is due, say so. Offer early practice only if the learner asks for it. Don't mention the tools or their records unless the learner asks.");
+  assert.equal(PRACTICE_NOTE, "If you have the `due_items` tool, this is a tracked language practice session. Call it before the first question and again when you run out of items. Pose every question with its tool: `drill`, `story_relay`, `hinge_reading` or `dictogloss`; the `problem` tool is not available here. Put the words a question tests in `payload.target`, and leave the top-level `target` out: a due item by its id, a word the learner brings by its form and meaning, and a second word with the letters of a saved one by its form, its meaning and \"new\": true. Test each item with the form in its `next_test`, `next_heard` or `next_spoken` (a hinge reading tests `read_pick`), and use a new context every time. `due_items` also reports the items of this session that still owe a retest: bring each one back later in a new sentence, as a plain drill. If nothing is due, say so. Offer early practice only if the learner asks for it. Don't mention the tools or their records unless the learner asks.");
   assert.doesNotMatch(PRACTICE_NOTE, /usual `problem` tool/);
 });
 
@@ -980,4 +982,138 @@ it("lookup_items finds a form's words by their letters with optional marks dropp
   const walk = saved("zh", "行", "to walk");
   saved("zh", "行人", "pedestrian");
   assert.deepEqual(lookup(store, "zh", ["行"]).items.map(i => i.id), [walk]);
+});
+
+// ─── the spoken track in due_items ─────────────────────────────────────────
+const SPOKEN_TASKS: Record<string, string> = { say_read: "cued_recall", say_repeat: "cued_recall", say_translate: "cued_recall", say_reply: "free_recall", say_own: "free_recall" };
+/** A maker of spoken answers, each a minute after the one before, with ids from 1: one per test. */
+function spokenAnswers() {
+  let clock = 0;
+  return (form: string, outcome = "right", help = "none") =>
+    ({ modality: "spoke", task: SPOKEN_TASKS[form]!, question_form: form, question_type: "speaking", outcome, help, occurred_at: new Date(Date.UTC(2026, 10, 2, 0, ++clock)).toISOString(), id: clock });
+}
+const nextSpokenOf = (...answers: ReturnType<ReturnType<typeof spokenAnswers>>[]) => nextSpoken(wordStates(answers, R).spoken).form;
+
+it("next_spoken starts at say_translate, goes one step up after each pass to say_own and stays there, and stays at a missed step of translate or harder", () => {
+  const spokenAnswer = spokenAnswers();
+  assert.equal(nextSpokenOf(), "say_translate", "no spoken answer");
+  assert.equal(nextSpokenOf(spokenAnswer("say_translate")), "say_reply");
+  assert.equal(nextSpokenOf(spokenAnswer("say_reply")), "say_own");
+  assert.equal(nextSpokenOf(spokenAnswer("say_own")), "say_own", "it stays at say_own");
+  assert.equal(nextSpokenOf(spokenAnswer("say_translate"), spokenAnswer("say_reply", "wrong")), "say_reply", "an open miss at say_reply");
+  assert.equal(nextSpokenOf(spokenAnswer("say_reply", "wrong"), spokenAnswer("say_translate", "partial")), "say_translate", "the easiest open miss at translate or harder");
+  assert.equal(nextSpokenOf(spokenAnswer("say_reply", "wrong"), spokenAnswer("say_reply")), "say_own", "a later pass clears the miss");
+  assert.equal(nextSpokenOf(spokenAnswer("say_translate", "wrong"), spokenAnswer("say_reply")), "say_own", "a pass at a harder step clears it too");
+  assert.equal(nextSpokenOf(spokenAnswer("say_own"), spokenAnswer("say_reply", "wrong")), "say_reply", "an open miss wins over a pass at say_own");
+});
+
+it("a miss or a pass at say_repeat or say_read alone does not hold next_spoken: they are follow-ups after a miss", () => {
+  const spokenAnswer = spokenAnswers();
+  assert.equal(nextSpokenOf(spokenAnswer("say_repeat", "wrong")), "say_translate");
+  assert.equal(nextSpokenOf(spokenAnswer("say_read", "wrong")), "say_translate");
+  assert.equal(nextSpokenOf(spokenAnswer("say_reply"), spokenAnswer("say_repeat", "wrong")), "say_own", "one above the hardest pass of translate and above");
+  assert.equal(nextSpokenOf(spokenAnswer("say_translate"), spokenAnswer("say_read", "wrong")), "say_reply");
+  assert.equal(nextSpokenOf(spokenAnswer("say_repeat")), "say_translate");
+  assert.equal(nextSpokenOf(spokenAnswer("say_read")), "say_translate");
+  assert.equal(nextSpokenOf(spokenAnswer("say_reply", "right", "hinted")), "say_translate", "a helped answer neither passes nor misses");
+});
+
+it("ladderView carries the spoken track easiest first and next_spoken; ladderPlace and fixedSince know the spoken track", () => {
+  const spokenAnswer = spokenAnswers();
+  const written = [{ modality: "wrote", task: "cued_recall", question_form: "write_cued", question_type: "drill", outcome: "right", help: "none", occurred_at: "2026-11-01T10:00:00.000Z", id: 900 }];
+  const sayings = [spokenAnswer("say_translate"), spokenAnswer("say_translate"), spokenAnswer("say_reply", "wrong")];
+  const view = ladderView([...written, ...sayings], R);
+  assert.deepEqual(view.spoken.steps.map(s => [s.form, s.state]), [["say_read", "passed"], ["say_repeat", "passed"], ["say_translate", "passed"], ["say_reply", "not_passed"], ["say_own", "not_tested"]]);
+  assert.deepEqual([view.spoken.hardest, view.spoken.filled, view.spoken.tested, view.spoken.openMiss], ["say_translate", 3, true, true]);
+  assert.deepEqual(view.next_spoken, { form: "say_reply" });
+  assert.deepEqual(ladderView(written, R).next_spoken, { form: "say_translate" });
+  const alone = ladderView(written, R);
+  assert.deepEqual([view.written, view.heard, view.next_test, view.next_heard], [alone.written, alone.heard, alone.next_test, alone.next_heard], "spoken answers leave the written and heard tracks unchanged");
+  assert.deepEqual(ladderPlace(sayings[2]!), { track: "spoken", form: "say_reply" });
+  assert.deepEqual(ladderPlace(written[0]!), { track: "written", form: "write_cued" });
+  const later = spokenAnswer("say_own");
+  assert.equal(fixedSince(sayings[2]!, [...sayings, later]), true, "a later pass at a harder spoken step fixes a spoken miss");
+  assert.equal(fixedSince(sayings[2]!, [...sayings, spokenAnswer("say_repeat")]), false, "an easier one does not");
+  const reliable = ladderView([spokenAnswer("say_reply"), { ...spokenAnswer("say_reply"), occurred_at: "2026-11-03T10:00:00.000Z" }, { ...spokenAnswer("say_reply"), occurred_at: "2026-11-04T10:00:00.000Z" }], R);
+  assert.equal(reliable.spoken.steps.find(s => s.form === "say_reply")!.state, "reliable", "one question type is enough on the spoken track");
+});
+
+it("due_items names next_spoken and the spoken abilities only while speaking is ready, and leaves next_test, next_heard and the written and heard abilities unchanged", t => {
+  const store = setup(t);
+  const { casa } = ladderFixture(store);
+  // As the tool sends it: JSON, so a missing weak point is no key.
+  const items = (heard: boolean, spoken: boolean) => JSON.parse(JSON.stringify(dueItems(store, "es", {}, NOW, undefined, heard, spoken).items)) as Record<string, unknown>[];
+  assert.deepEqual(items(true, false), DUE_WITHOUT_SPOKEN.heard, "speaking not ready: no spoken keys");
+  assert.deepEqual(items(false, false), DUE_WITHOUT_SPOKEN.silent);
+  assert.deepEqual(JSON.parse(JSON.stringify(dueItems(store, "es", {}, NOW, undefined, true).items)), DUE_WITHOUT_SPOKEN.heard, "speaking is not ready unless it is said to be");
+  let n = 0;
+  const say = (form: string, outcome: string, day: number) => store.saveBatch("c1", `say-${++n}`, [], [{ modality: "spoke", task: SPOKEN_TASKS[form]!, help: "none", outcome, claim: null, used_form: "casa",
+    quote: "casa", fix: outcome === "right" ? null : "casa", chat_id: "c1", message_id: `say-${n}`, occurred_at: `2026-11-${day}T10:00:00.000Z`, question_form: form, question_type: "speaking", item_id: casa }]);
+  say("say_translate", "right", 12);
+  say("say_reply", "wrong", 13);
+  store.db.prepare("UPDATE item_schedule SET due = '2026-11-10T00:00:00.000Z', due_day = NULL WHERE item_id = ?").run(casa);
+  for (const heard of [true, false]) {
+    const before = heard ? DUE_WITHOUT_SPOKEN.heard : DUE_WITHOUT_SPOKEN.silent;
+    assert.deepEqual(items(heard, false), before, `spoken answers saved, speaking not ready (heard: ${heard})`);
+    const ready = items(heard, true);
+    for (const [i, item] of ready.entries()) {
+      const { next_spoken, abilities, ...rest } = item as { next_spoken: unknown; abilities: Record<string, unknown> };
+      const { abilities: beforeAbilities, ...beforeRest } = before[i] as { abilities: Record<string, unknown> };
+      assert.deepEqual(rest, beforeRest, "next_test, next_heard and the rest unchanged");
+      const spokenKeys = ["say_read", "say_repeat", "say_translate", "say_reply", "say_own"];
+      assert.deepEqual(Object.keys(abilities), [...Object.keys(beforeAbilities), ...spokenKeys], "the spoken abilities come last, easiest first");
+      assert.deepEqual(Object.fromEntries(Object.entries(abilities).filter(([form]) => !spokenKeys.includes(form))), beforeAbilities);
+      assert.ok(next_spoken !== undefined);
+    }
+    const casaItem = ready.find(item => item.id === casa) as { next_spoken: unknown; abilities: Record<string, unknown> };
+    assert.deepEqual(casaItem.next_spoken, { form: "say_reply" });
+    assert.deepEqual([casaItem.abilities.say_translate, casaItem.abilities.say_reply, casaItem.abilities.say_own], [{ state: "passed", types: ["speaking"] }, { state: "not_passed_yet" }, { state: "not_tested" }]);
+    assert.deepEqual((ready.find(item => item.id !== casa) as { next_spoken: unknown }).next_spoken, { form: "say_translate" });
+  }
+});
+
+it("createTools asks spokenReady with the session's language on each due_items call; without it, no next_spoken", async t => {
+  const store = setup(t);
+  ladderFixture(store);
+  let ready = (_language: string) => false;
+  type Due = { execute(id: string, params: object): Promise<{ details: { items: { next_spoken?: unknown; next_heard?: unknown }[] } }> };
+  const due = (spoken?: (language: string) => boolean) => createTools(store, { language: "es", shape: "practice" }, "practice", () => ({ chatId: "c1", messages: [] }), () => true, spoken)
+    .find(tool => tool.name === "due_items") as unknown as Due;
+  const first = async (tool: Due) => (await tool.execute("call", {})).details.items[0]!;
+  assert.ok(!("next_spoken" in await first(due())), "no spokenReady: speaking is not ready");
+  const tool = due(language => ready(language));
+  assert.ok(!("next_spoken" in await first(tool)));
+  ready = language => language === "zh";
+  assert.ok(!("next_spoken" in await first(tool)), "not ready for this language");
+  ready = language => language === "es";
+  assert.deepEqual((await first(tool)).next_spoken, { form: "say_translate" }, "read at call time");
+  assert.ok("next_heard" in await first(tool), "next_heard still there");
+});
+
+/** A practice speaking question on `target` (the fixtures' pose) and one submission to it, as message `s<n>`. */
+const sayPose = (n: number, target: object[]) => speakingPose(n, speakingPayload(target));
+const saySubmit = (n: number, status: "answered" | "dont_know" | "skipped") => speakingSubmit(`s${n}`, n, { status },
+  { result: status === "answered" ? { modality: "speaking", task: "translate", outcome: "answered", take1: { heard: "x", targets: [] } } : { modality: "speaking", task: "translate", outcome: status } });
+
+it("a spoken first answer counts in the session like any other: done when right without help, a retest when wrong, helped or \"I don't know\"; a skipped card leaves its words to do", t => {
+  const store = setup(t);
+  const [casa, perro, gato, mesa, sol] = ["casa", "perro", "gato", "mesa", "sol"].map(form => addItem(store, form, { due: "2026-11-10T00:00:00.000Z" }));
+  const messages = [
+    ...handedOut([casa!, perro!, gato!, mesa!, sol!]),
+    ...sayPose(1, [{ id: casa }]), saySubmit(1, "answered"), ...progressConclude(1, "solved"),
+    ...sayPose(2, [{ id: perro }]), saySubmit(2, "answered"), ...progressConclude(2, "movedOn"),
+    ...sayPose(3, [{ id: gato }]), saySubmit(3, "answered"), ...progressConclude(3, "solved"),
+    ...sayPose(4, [{ id: mesa }]), saySubmit(4, "dont_know"), ...progressConclude(4, "movedOn"),
+    ...sayPose(5, [{ id: sol }]), saySubmit(5, "skipped"), ...progressConclude(5, "movedOn"),
+  ];
+  const savedSpoken = (item: number, message: string, outcome: string, help = "none") => ({ modality: "spoke", task: "cued_recall", help, outcome, claim: null, used_form: "x", quote: "x",
+    fix: outcome === "right" ? null : "y", chat_id: CHAT, message_id: message, occurred_at: "2026-11-18T10:00:00.000Z", question_form: "say_translate", question_type: "speaking", item_id: item });
+  store.saveBatch(CHAT, "spoken", [], [savedSpoken(casa!, "s1", "right"), savedSpoken(perro!, "s2", "wrong"), savedSpoken(gato!, "s3", "right", "hinted"),
+    { modality: null, task: null, help: null, outcome: null, claim: "dont_know", used_form: null, quote: "?", fix: null, chat_id: CHAT, message_id: "s4", occurred_at: "2026-11-18T10:00:00.000Z", item_id: mesa! }],
+    [], ["s1", "s2", "s3", "s4", "s5"]);
+  assert.deepEqual(dueItems(store, "es", {}, NOW, session(messages)).session, {
+    done: [{ id: casa, form: "casa" }],
+    retest: [{ id: perro, form: "perro" }, { id: gato, form: "gato" }, { id: mesa, form: "mesa" }],
+    to_do: [{ id: sol, form: "sol" }],
+  });
 });

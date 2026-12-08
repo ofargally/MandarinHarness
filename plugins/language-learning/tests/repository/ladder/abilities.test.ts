@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { RELIABLE_ANSWERS, RELIABLE_DAYS, RELIABLE_TYPES, abilityStates, startTwoTypesOnce, type AbilityAnswer } from "../../../src/repository/ladder/abilities.ts";
+import { RELIABLE_ANSWERS, RELIABLE_DAYS, RELIABLE_TYPES, SPOKEN, abilityStates, startTwoTypesOnce, stepOf, wordStates, type AbilityAnswer } from "../../../src/repository/ladder/abilities.ts";
 import { HEARD, WRITTEN } from "../../../src/repository/ladder/abilities.ts";
+import { SPOKEN_FORMS, TASK_FORMS, formTest, isSpokenForm } from "../../../src/repository/ladder/spoken-forms.ts";
+import { DRILL_FORMS, drillDefinition } from "../../../src/repository/questions/drill.ts";
 import { nextHeard, nextTest } from "../../../src/repository/tools.ts";
+import { said } from "./ladder-fixture.ts";
 
 // The worked cases of the ability ladder (all but the floor and ceiling columns). Times are built
 // in local time, so the study day (starts at 04:00 local) is the same in every time zone.
@@ -279,4 +282,64 @@ it("the two-types start time is saved on the first start only; a later start kee
   startTwoTypesOnce(store, "2026-12-01T09:00:00.000Z");
   startTwoTypesOnce(store, "2026-12-02T09:00:00.000Z");
   assert.equal(store.twoTypesSince(), "2026-12-01T09:00:00.000Z");
+});
+
+// ─── the spoken track ──────────────────────────────────────────────────────
+const spoken = (answers: AbilityAnswer[], twoTypes = false) =>
+  abilityStates(SPOKEN, answers, { reliableSince: R, twoTypes }).map(a => MARK[a.state]).reverse().join(" / ");
+
+it("the spoken track holds the five spoken forms, hardest first, each with its spoken test", () => {
+  assert.deepEqual(SPOKEN.map(s => s.form), ["say_own", "say_reply", "say_translate", "say_repeat", "say_read"]);
+  assert.deepEqual(SPOKEN.map(s => [s.modality, s.task]), [["spoke", "free_recall"], ["spoke", "free_recall"], ["spoke", "cued_recall"], ["spoke", "cued_recall"], ["spoke", "cued_recall"]]);
+  assert.deepEqual(SPOKEN_FORMS, ["say_read", "say_repeat", "say_translate", "say_reply", "say_own"]);
+  assert.deepEqual(TASK_FORMS, { read_aloud: "say_read", repeat: "say_repeat", translate: "say_translate", reply: "say_reply", use_word: "say_own" });
+  assert.deepEqual(formTest("say_translate"), { modality: "spoke", task: "cued_recall" });
+  assert.deepEqual(formTest("say_own"), { modality: "spoke", task: "free_recall" });
+  assert.deepEqual(formTest("hear_type"), { modality: "heard", task: "cued_recall" });
+  assert.deepEqual([isSpokenForm("say_read"), isSpokenForm("read_pick"), isSpokenForm(null)], [true, false, false]);
+});
+
+it("stepOf places a spoken answer by its question form only, on the spoken track, and never places a written or heard answer there", () => {
+  const reply = right(said("say_reply"), day(1));
+  assert.deepEqual([stepOf(SPOKEN, reply), stepOf(WRITTEN, reply), stepOf(HEARD, reply)], [1, -1, -1]);
+  const noForm = { modality: "spoke", task: "cued_recall", outcome: "right", help: "none", question_form: null };
+  assert.deepEqual([stepOf(SPOKEN, noForm), stepOf(WRITTEN, noForm), stepOf(HEARD, noForm)], [-1, -1, -1], "a spoken answer with no spoken form is on no track");
+  for (const form of ["read_pick", "write_cued", "write_free", "own_sentence", "hear_pick", "hear_type"]) assert.equal(stepOf(SPOKEN, right(drill(form), day(1))), -1, form);
+  assert.equal(stepOf(SPOKEN, { modality: "wrote", task: "free_recall", outcome: "right", help: "none" }), -1, "a written answer with no form stays off the spoken track");
+});
+
+it("a spoken pass counts for the easier spoken forms, a miss removes no pass, and a later unaided right answer there or harder clears it", () => {
+  assert.equal(spoken([right(said("say_reply"), day(1))]), "P / P / P / P / –");
+  const missed = [right(said("say_reply"), day(1)), wrong(said("say_translate"), day(2))];
+  assert.equal(spoken(missed), "P / P / P / P / –", "the miss removes no pass");
+  assert.equal(abilityStates(SPOKEN, missed, { reliableSince: R, twoTypes: false })[2]!.openMissAt, day(2), "an open miss at say_translate");
+  for (const form of ["say_translate", "say_reply", "say_own"]) {
+    const cleared = abilityStates(SPOKEN, [...missed, right(said(form), day(3))], { reliableSince: R, twoTypes: false });
+    assert.equal(cleared[2]!.openMissAt, null, `cleared by ${form}`);
+  }
+  const easier = abilityStates(SPOKEN, [...missed, right(said("say_repeat"), day(3))], { reliableSince: R, twoTypes: false });
+  assert.equal(easier[2]!.openMissAt, day(2), "a pass at an easier form leaves it open");
+});
+
+it("helped spoken answers are neither pass nor miss", () => {
+  const helped = [answer(said("say_translate"), day(1), "right", "hinted"), answer(said("say_reply"), day(2), "wrong", "after_correction")];
+  assert.equal(spoken(helped), "– / – / N / N / –");
+  assert.deepEqual(abilityStates(SPOKEN, helped, { reliableSince: R, twoTypes: false }).map(a => a.openMissAt), [null, null, null, null, null]);
+});
+
+it("a spoken ability is reliable after three unaided right answers on two days in one question type; written answers still need two types", () => {
+  const sayings = [right(said("say_reply"), day(1)), right(said("say_reply"), day(1, 15)), right(said("say_reply"), day(2))];
+  assert.equal(spoken(sayings), "R / R / R / R / –");
+  assert.equal(spoken(sayings, true), "P / P / P / P / –", "the same answers under the two-types rule");
+  const words = wordStates(sayings, R);
+  assert.equal(words.spoken.find(a => a.form === "say_reply")!.state, "reliable", "wordStates reads the spoken track without the two-types rule");
+  const written = [right(drill("write_cued"), day(1)), right(drill("write_cued"), day(1, 15)), right(drill("write_cued"), day(2))];
+  assert.equal(wordStates(written, R).written.find(a => a.form === "write_cued")!.state, "passed", "the written track keeps the two-types rule");
+  assert.deepEqual(wordStates(sayings, R).written.map(a => a.state), ["not_tested", "not_tested", "not_tested", "not_tested"], "spoken answers stand on no written ability");
+  assert.deepEqual(wordStates(sayings, R).heard.map(a => a.state), ["not_tested", "not_tested"]);
+});
+
+it("the drill tool's form list stays the six drill forms", () => {
+  assert.deepEqual(drillDefinition.problemSchema.properties.form.enum, [...DRILL_FORMS]);
+  assert.deepEqual(DRILL_FORMS, ["read_pick", "hear_pick", "write_cued", "hear_type", "write_free", "own_sentence"]);
 });

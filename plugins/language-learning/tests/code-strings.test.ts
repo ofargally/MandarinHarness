@@ -9,6 +9,7 @@ import { typedDefinition, typedQuestionSchema } from "../src/repository/question
 import * as story from "../src/repository/questions/story-relay.ts";
 import * as hinge from "../src/repository/questions/hinge-reading.ts";
 import * as schema from "../src/repository/db/schema.ts";
+import { questionFormRefusal } from "../src/repository/db/store.ts";
 import * as dictogloss from "../src/repository/questions/dictogloss.ts";
 import { SECOND_CARD, SUMMARY_DESCRIPTION, unreachedRefusal } from "../src/repository/questions/lesson-summary.ts";
 import { EXTRACT_INSTRUCTIONS, idOrFormRefusal, notJudgedRefusal, notRebuildRefusal, saidAndObservedRefusal, saidQuoteRefusal, spellingOnlyRightRefusal } from "../src/repository/extraction/workers/extract.ts";
@@ -19,6 +20,8 @@ import { MEANINGS_JOIN, NEW_DESCRIPTION, WORD_TEST, alreadySavedRefusal, manyFit
 import { definition as listeningDefinition, listeningInstructions } from "../src/speech/contract.ts";
 import { dialogueDefinition, dialogueInstructions } from "../src/speech/dialogue-contract.ts";
 import { drillAudioInstructions } from "../src/speech/backend.ts";
+import * as speaking from "../src/speech/speaking-contract.ts";
+import { laterTakeLine } from "../src/speech/speaking-compare.ts";
 import { LEARNER_LINE_AT_DESCRIPTION, LINES_DESCRIPTION, MARKED_CUE, MOMENT_KIND, NO_LAST_ANSWER, NO_TYPED_TEXT, ONE_NATURAL_LINE, SCENE_CHECK_ONLY, SCENE_LESSON_ONLY, SECOND_SCENE, SETTING_DESCRIPTION, SPEAKERS_DESCRIPTION, UNKNOWN_WORD_CASE, UNKNOWN_WORD_DESCRIPTION, awkwardRefusal, cueAnswerRefusal, fewLinesRefusal, lateBubbleRefusal, misquoteRefusal, naturalRefusal, noLearnerVoiceRefusal, sceneDefinition, sceneInstructions, sceneQuestionSchema, unusedWordRefusal } from "../src/repository/questions/correction-scene.ts";
 const MODEL = { id: "m", label: "Voice model", maxTextLength: 1000, languages: ["es", "zh"] };
 const VOICES = [{ voiceId: "v1", name: "One" }, { voiceId: "v2", name: "Two" }];
@@ -124,12 +127,41 @@ const CODE_STRINGS: Record<string, string> = {
   // The typed task's and the correction scene's target descriptions.
   TYPED_TARGET_DESCRIPTION: (typedQuestionSchema.properties.target as { description: string }).description,
   SCENE_TARGET_DESCRIPTION: (sceneQuestionSchema.properties.target as { description: string }).description,
+  // The question form checked in code.
+  questionFormRefusal: questionFormRefusal("${form}"),
+  // The speaking question: the tool, its instructions, its field descriptions, its refusals, what its grading says
+  // was checked, and the later take lines, with their placeholders.
+  speaking_question: speaking.speakingDefinition.teach.description, speakingInstructions: speaking.speakingInstructions(MODEL),
+  speaking: speaking.speakingPracticeDefinition.tool.description, speakingPracticeInstructions: speaking.speakingInstructions(MODEL, "practice"),
+  SPEAKING_PRACTICE_TARGET_DESCRIPTION: speaking.SPEAKING_PRACTICE_TARGET_DESCRIPTION, SPEAKING_PRACTICE_ONLY: speaking.SPEAKING_PRACTICE_ONLY,
+  SECOND_SPEAKING_PROBLEM: speaking.SECOND_SPEAKING_PROBLEM, SPEAKING_ANSWERED: speaking.SPEAKING_ANSWERED,
+  SPEAKING_TARGET_DESCRIPTION: speaking.SPEAKING_TARGET_DESCRIPTION, SPEAKING_TASK_DESCRIPTION: speaking.SPEAKING_TASK_DESCRIPTION, SPEAKING_LANGUAGE_DESCRIPTION: speaking.SPEAKING_LANGUAGE_DESCRIPTION,
+  SPEAKING_SENTENCE_DESCRIPTION: speaking.SPEAKING_SENTENCE_DESCRIPTION, SPEAKING_PRONUNCIATION_DESCRIPTION: speaking.SPEAKING_PRONUNCIATION_DESCRIPTION, SPEAKING_ALSO_ACCEPTED_DESCRIPTION: speaking.SPEAKING_ALSO_ACCEPTED_DESCRIPTION,
+  SPEAKING_ACCEPTED_SENTENCE_DESCRIPTION: speaking.SPEAKING_ACCEPTED_SENTENCE_DESCRIPTION, SPEAKING_ACCEPTED_PRONUNCIATION_DESCRIPTION: speaking.SPEAKING_ACCEPTED_PRONUNCIATION_DESCRIPTION, SPEAKING_MEANING_DESCRIPTION: speaking.SPEAKING_MEANING_DESCRIPTION,
+  SPEAKING_LINE_DESCRIPTION: speaking.SPEAKING_LINE_DESCRIPTION, SPEAKING_LINE_TEXT_DESCRIPTION: speaking.SPEAKING_LINE_TEXT_DESCRIPTION, SPEAKING_LINE_MEANING_DESCRIPTION: speaking.SPEAKING_LINE_MEANING_DESCRIPTION,
+  SPEAKING_LINE_SPEAKER_DESCRIPTION: speaking.SPEAKING_LINE_SPEAKER_DESCRIPTION, SPEAKING_WORD_DESCRIPTION: speaking.SPEAKING_WORD_DESCRIPTION, SPEAKING_WORD_TEXT_DESCRIPTION: speaking.SPEAKING_WORD_TEXT_DESCRIPTION,
+  SPEAKING_WORD_PRONUNCIATION_DESCRIPTION: speaking.SPEAKING_WORD_PRONUNCIATION_DESCRIPTION, SPEAKING_WORD_MEANING_DESCRIPTION: speaking.SPEAKING_WORD_MEANING_DESCRIPTION,
+  SPEAKING_UNAVAILABLE: speaking.SPEAKING_UNAVAILABLE, SPEAKING_LESSON_ONLY: speaking.SPEAKING_LESSON_ONLY, SECOND_SPEAKING: speaking.SECOND_SPEAKING, NEEDS_MEANING: speaking.NEEDS_MEANING,
+  NEEDS_LINE: speaking.NEEDS_LINE, NEEDS_WORD: speaking.NEEDS_WORD, LINE_ONLY_REPLY: speaking.LINE_ONLY_REPLY, WORD_ONLY_USE_WORD: speaking.WORD_ONLY_USE_WORD,
+  CHECKED: speaking.CHECKED, NOT_CHECKED: speaking.NOT_CHECKED,
+  pronunciationNeeded: speaking.pronunciationNeeded("${field}", "${notation}"), speakingTooLong: speaking.speakingTooLong("${field}", "${length}" as never, "${max}" as never),
+  acceptedRepeat: speaking.acceptedRepeat("${index}" as never, "${text}"), speakingLanguageRefusal: speaking.speakingLanguageRefusal("${language}", "${label}", "${codes}"),
+  SPEAKING_APPEARS_AS_DESCRIPTION: speaking.SPEAKING_APPEARS_AS_DESCRIPTION, SPEAKING_ACCEPTED_APPEARS_AS_DESCRIPTION: speaking.SPEAKING_ACCEPTED_APPEARS_AS_DESCRIPTION,
+  appearsAsCountRefusal: speaking.appearsAsCountRefusal("${field}", "${count}" as never),
+  wordNotInSentenceRefusal: speaking.wordNotInSentenceRefusal("${word}", "${sentence}", "${field}"),
+  formNotInSentenceRefusal: speaking.formNotInSentenceRefusal("${word}", "${form}", "${sentence}"),
+  laterTakeLine_heard_same: laterTakeLine("${n}" as never, { closest: "sentence", targets: [{ word: "茶", result: "heard" }], differences: [] } as never),
+  laterTakeLine_missing_one: laterTakeLine("${n}" as never, { closest: "sentence", targets: [{ word: "${words}", result: "not_heard" }], differences: [{ expected: "茶", heard: "叉" }] } as never),
+  laterTakeLine_heard_more: laterTakeLine("${n}" as never, { closest: "sentence", targets: [{ word: "茶", result: "heard" }], differences: { length: "${count}" } } as never),
+  laterTakeLine_not_checked: laterTakeLine("${n}" as never, { closest: "none", targets: [{ word: "茶", result: "not_checked" }], differences: [] } as never),
+  laterTakeLine_not_used: laterTakeLine("${n}" as never, { closest: "sentence", targets: [{ word: "${words}", result: "not_used" }], differences: [] } as never),
+  TARGET_HEARD: speaking.TARGET_RESULTS.heard, TARGET_NOT_HEARD: speaking.TARGET_RESULTS.not_heard, TARGET_NOT_USED: speaking.TARGET_RESULTS.not_used, TARGET_NOT_CHECKED: speaking.TARGET_RESULTS.not_checked,
 };
 const HASHES: Record<string, string> = {
   TOOL_NOTE: "d39699335847cba8d66b32e3c4ac6897e81db38472b7032e626b3f79a20a473b",
   LOOKUP_DESCRIPTION: "3e3740f9f7b300e6e4d42a84e50b1755ddedec2d67eeef62060548f48b6fd557",
-  DUE_DESCRIPTION: "65c93d45ba1b85ac1dce0053767cfcb3ef9b43e7202639c90d0cee5f757c0ef4",
-  PRACTICE_NOTE: "1434ae1db053d6d28ad40e386dc5118a6778ecdae163c4e00b1d2b33fec60877",
+  DUE_DESCRIPTION: "89777829f0df2f8a96243cae33025aec9d9a72e6a535eb5cf1f8a8d8c047c00c",
+  PRACTICE_NOTE: "1f026ffa8cd80ed0e9cf7d6f996fc8b78277ae3e9d50c6619f9b69cde9576037",
   PROBER_NOTE: "2708141b2dbcad8b8c83821323cc98435784049d4e98ffa064c83be82b465cb5",
   TARGET_DESCRIPTION: "8ff1eecdba099a27593e92e9fd839c8b3bef18ad9fa73488402bdd32e85a2893",
   drill: "6576594896cbfe2da4b35c199b0910fe83750407ebeb40b050026abb90c88422",
@@ -147,8 +179,8 @@ const HASHES: Record<string, string> = {
   lesson_summary: "d4eb38b31d882a4e30961bcd390290560b2d3638e4d5a819df6121a8aa7a0b31",
   unreachedRefusal: "8484c1a65b05abc5ba82d8868205ee797c0b7ee5b2f012129bee56ae386599e4",
   SECOND_CARD: "f68af8387b293b4f651a6d45ba4605d5d2f7f0a0d08cd0e791b169c383fd6e40",
-  EXTRACT_INSTRUCTIONS: "a98990f576b5299f85f331734e00eb395ad87c09a7c37beaf3b76808897321cb",
-  ASSESS_INSTRUCTIONS: "d68b95f0419f2d56134cc66e872c39c0f113cba3803f7dc81d11bdc7399fbe29",
+  EXTRACT_INSTRUCTIONS: "e8a295101d46f9ed59e2e56a189aa159e6a369e09b0ebe14328dd359dbcc9220",
+  ASSESS_INSTRUCTIONS: "17d610b007869f4014b70eabd61f3428ca7f642f8b5170b4c5e2577ec3217ddd",
   correction_scene: "cad7b41728bf870d5e14762a0248158703b162af1b9ceca2ff4801b23f06fff9",
   sceneInstructions: "7942c480dbce0cdaee346ad4f1498b1fa9987aff2f58149aa173fcad2a15cfa3",
   misquoteRefusal: "d1ae8b1a67d30b01d585de052f93a0ae5c9310da45281a68afa7b7f95f56a0f8",
@@ -291,6 +323,60 @@ const HASHES: Record<string, string> = {
   WORD_TEST: "1c1fa9e2c3f7126dcef8dbd28c61b3c4e63f2d388a589ba2094c41308d5586d7",
   TYPED_TARGET_DESCRIPTION: "7b8fc832d668c6a541b13d15f7d3dd1d04dbdfc05d84841ce3e1a3f1e66b6efb",
   SCENE_TARGET_DESCRIPTION: "97cc64dfe42aa356e0e8a63f27eea44a6bb4e69cdbd4fdfd5d38c4616ae971cc",
+  questionFormRefusal: "7c58ff54dd636a41733b664857120776e9112951ff5445ac05f978df47ff730d",
+  speaking_question: "79e3fcceb417ff709c9654b228b81a147524e40ead0880c38e25d84d32be6e3c",
+  speakingInstructions: "29fbf358a45a12b20e9706896de4c00032bfe8e4249d983cbdcacc8e198d45ab",
+  speaking: "118edcf19df66c723a0b61cb8addfa7a33b5f8ff92f5354dc16e7adb4f4e3f64",
+  SPEAKING_PRACTICE_TARGET_DESCRIPTION: "ea74c48d638635d2fe52f5fabfc6cf2625abac1c409653138b29ce125afe4683",
+  speakingPracticeInstructions: "bb0abe1b89a512ea6434af4256619d65db453c111f917bf9d97158142096ac36",
+  SPEAKING_PRACTICE_ONLY: "c7b7ab7da7c4b1837488198bac11164b401e5137de0bbcec754acab948fb406f",
+  SECOND_SPEAKING_PROBLEM: "c14828e36bc756d14cd2a5a3513e180ab8f387751b76872254d5c5b62c995caa",
+  SPEAKING_ANSWERED: "fd656c8209eefe9ed09896117fa3f07bc2408a8ddd61850efc1e8a6f451b2473",
+  SPEAKING_TARGET_DESCRIPTION: "033fc240d4ab50a0360c62d46395104697379e7cf8154c15050cad0f5a76dd6f",
+  SPEAKING_TASK_DESCRIPTION: "1db80c01761e7b45a7eaf2663e7c9f4c3fef9f575200e264492054ef846f5cf5",
+  SPEAKING_LANGUAGE_DESCRIPTION: "72b5937b769e5e6a10119a98e7b0eecce8d07af0a30996732badd8798f75c9e9",
+  SPEAKING_SENTENCE_DESCRIPTION: "b4964673ad4ef4ca8069eee1de4db6213470a36d7bca20c8786d72be4cb749f0",
+  SPEAKING_PRONUNCIATION_DESCRIPTION: "07fb8e418a2f6f1474de0243c53a4eb18c51dc30f6a775b3d1a9dff597f1d035",
+  SPEAKING_ALSO_ACCEPTED_DESCRIPTION: "57d5d46ddac6047dbaa1b4c350c2551c71c3fb12cd9218aab07593383a4847a3",
+  SPEAKING_ACCEPTED_SENTENCE_DESCRIPTION: "9c183a62dc6b107b8e569ceacce7bb83083ebcf4f7fe1a9dca5778fe09c87836",
+  SPEAKING_ACCEPTED_PRONUNCIATION_DESCRIPTION: "15845c37fc66e55b178044a3be7d63076c3d429e52b34f5925bb3ed35d7b2dd7",
+  SPEAKING_MEANING_DESCRIPTION: "4f29dd3f1602a67dfd8373ce7bf2a6d84c402eb0df71cd43f467496bf96bdf4c",
+  SPEAKING_LINE_DESCRIPTION: "a0c9ff213e1271f08c53e5c550ab87ff8ca712765dbc13b2d7b9d48088018a92",
+  SPEAKING_LINE_TEXT_DESCRIPTION: "a26824975acfd8ec943152a525ab4ea0d23310f5ea768f4961b24491ca400942",
+  SPEAKING_LINE_MEANING_DESCRIPTION: "be19f6eba36f2636427ceefcad7453c866ae75d9f251ecf117c13b7c997738ee",
+  SPEAKING_LINE_SPEAKER_DESCRIPTION: "08b5ec177f96d8d0056f9f9d588c19bc39ef8be9b69a91f5eb9dbb98026e6afc",
+  SPEAKING_WORD_DESCRIPTION: "3e9ddb8f8dbbed7f2b62bb7e73d7bd72bbb664e57fabe0d18f5e4875837cb11a",
+  SPEAKING_WORD_TEXT_DESCRIPTION: "a02de7a6c77a942bb2c24d64f3c6994e4002d493896234eabc93f34c1ad7b5b5",
+  SPEAKING_WORD_PRONUNCIATION_DESCRIPTION: "8651069f829aca1ed6100481c7eda9ec177d339427fd4e7ccaabeae9b89bf999",
+  SPEAKING_WORD_MEANING_DESCRIPTION: "aa0af53c78651dadc810c2594002993813f893b14cad97d62262e7cef03ae9fc",
+  SPEAKING_UNAVAILABLE: "81796884fabe73e1f50790cf91382d2252f1f4308c988795eddde59bc41550d1",
+  SPEAKING_LESSON_ONLY: "7ecc37a5e1286463336ec5beef2d71433a1780cd378598f36a8efbbb5b24c7f6",
+  SECOND_SPEAKING: "48a841315ce879c977aa73ad457a37a2e9abcb64b9d1029ac4a424eb624ff935",
+  NEEDS_MEANING: "37afd3f0435964eea9a5bb0c35aa39a7f30c9b1d8b95d1814cde1d8f5ebaa06e",
+  NEEDS_LINE: "583419b4a3d97c809584d602913b33af0c02bc9e2dd9c03bcc967401e796a0b1",
+  NEEDS_WORD: "63e7ebe04b0ce3a626b79a011437c52fa21328aee3768e4107f0730f93c2bc31",
+  LINE_ONLY_REPLY: "d0e9af38baf4a8f78dd5969f1528d3eb0eeea65d3499901cc1ae75bc5e172071",
+  WORD_ONLY_USE_WORD: "2a24302280af67e88d98246e0dca4693d39e5c309752ebac45df7711f70069a0",
+  pronunciationNeeded: "efe1bb51a766c2b19050351227d9ab57e413c2404caa4979e032f68bc4af2dd9",
+  speakingTooLong: "feabacc054bb245e15f76ac704dc6c47f8fc747c63dc3dd035567734cbc461a0",
+  acceptedRepeat: "6f0f65f38037ba516f2022aff5f95dce6f4d90106a8aa3aec0a0ac5828295716",
+  speakingLanguageRefusal: "16cfcf46172d1f9fcd613d69917a5455cc57e41a7f387ef3fe9b08505d6c14f9",
+  SPEAKING_APPEARS_AS_DESCRIPTION: "c997386b4791d485a175db76e2470a1bf06ca8d96ee54fa490126673ec77f099",
+  SPEAKING_ACCEPTED_APPEARS_AS_DESCRIPTION: "d7b92c88839ec158b687d653f299593a61fcc72043db4fe21f53eda4a757a761",
+  appearsAsCountRefusal: "c733d87a46829d9dab52bfeb05015d836822c0768264f6973ba00b784cba10b2",
+  wordNotInSentenceRefusal: "9fd82667d30592705ddb54af021eb5391069568a1ef7fbd947bba0f4d7c7322c",
+  formNotInSentenceRefusal: "b6fc4377276803cab8c206304bfa03ed3a8dec22fa643fca28fc77ce6a9465e9",
+  CHECKED: "851f5be70bd67f7c3738303bca5d41b9839ea591d28fe97ed540f9e8b1e029d3",
+  NOT_CHECKED: "aea1ec8979da9bf4636b3067ce95d1f402e941b28e26d9e20e6b8476077ae56e",
+  laterTakeLine_heard_same: "6b0d6d9ea1b0224baf1fe090e847ee9f235bfcecbce6a58a8762352f36a65cc6",
+  laterTakeLine_missing_one: "6353210d81b48bc93aa74c810d70b969c38156f6f5d10653a6145e3878117c4c",
+  laterTakeLine_heard_more: "da215d66854b6826ccf4baf831353762c18459a5ac499e21be0ad8ff8639a221",
+  laterTakeLine_not_checked: "f240c7cec2eccd90f0126700bd65211b48aeedd8558f2c13d9f41729cdedc710",
+  laterTakeLine_not_used: "a1d3a00edff4b40a1bed68aaf790d64599cecebd25d1bfff8a73970f88d9ecca",
+  TARGET_HEARD: "0040953a08da7b8f09eb30b49911420a07db773387a292f290c494b76ec21ecc",
+  TARGET_NOT_HEARD: "7a57b931c15e90e4baf7c8f059eaeffbbf19a15dbc517bf420e87575477c7cd4",
+  TARGET_NOT_USED: "4b8b15f30c7a4e3ccef585cbb3518e73438e8f4a5570ffc5e802ab2f2b777b5e",
+  TARGET_NOT_CHECKED: "259b894bc47dedb82c5b4d6b7a085f4edd45becba434be132b1827c973778014",
 };
 
 it("keeps every model-facing code string equal to its pinned hash", () => {

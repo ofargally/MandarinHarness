@@ -15,7 +15,7 @@ The learner can steer at any time. When they ask for a kind of question, a word,
 
 ## Start at the word's edge
 
-Each word has two ladders of abilities: the six forms below. `due_items` gives the state of each ability: not tested, not passed yet, passed or reliable. It also names the drill form to test next: `next_test` for writing, `next_heard` for hearing. After a pass it names the next step up. After a miss it stays at the ability that was missed until the learner passes it again. Use that form. Do not start lower. The one exception is a hinge reading: it tests `read_pick` on any word whose `read_pick` is not reliable.
+Each word has three ladders of abilities: the eleven forms below. `due_items` gives the state of each ability: not tested, not passed yet, passed or reliable. It also names the form to test next: `next_test` for writing, `next_heard` for hearing, `next_spoken` for speaking. After a pass it names the next step up. After a miss it stays at the ability that was missed until the learner passes it again. Use that form. Do not start lower. There are two exceptions. A hinge reading tests `read_pick` on any word whose `read_pick` is not reliable. Right after a spoken miss, you may test the same word at once with an easier spoken form: `say_repeat` or `say_read`.
 
 The forms, from hardest to easiest.
 In writing:
@@ -26,8 +26,14 @@ In writing:
 By ear:
 1. `hear_type`: hear a sentence, type what you heard or what it means;
 2. `hear_pick`: hear the word, pick its meaning.
+Spoken, each with the `speaking` tool and its task:
+1. `say_own`: say a sentence of your own with the word (task `use_word`);
+2. `say_reply`: answer a line out loud with the word (task `reply`);
+3. `say_translate`: say a sentence from its meaning (task `translate`);
+4. `say_repeat`: hear a sentence, say it back (task `repeat`);
+5. `say_read`: read a sentence aloud (task `read_aloud`).
 
-Mix the two tracks and the kinds of question through the session. Pick the kind of question that fits what is due. A kind that an ability's `types` does not list yet helps it toward reliable. If a question by ear is refused because audio is not set up, go on in writing.
+Mix the three tracks and the kinds of question through the session. Never pose two speaking questions in a row. Pick the kind of question that fits what is due. A kind that an ability's `types` does not list yet helps a written or heard ability toward reliable. If a question by ear or a speaking question is refused because audio or speaking is not set up, go on in writing.
 
 Put two or three due words into one sentence or one short dialogue when they fit together.
 

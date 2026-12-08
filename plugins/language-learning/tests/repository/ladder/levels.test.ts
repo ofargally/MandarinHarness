@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { LEVELS } from "../../../src/repository/ladder/weights.ts";
-import { clampLevel, levelBounds, wordStates, type AbilityAnswer } from "../../../src/repository/ladder/abilities.ts";
+import { clampLevel, correctLevels, levelBounds, stateValues, withoutSpoken, wordStates, type AbilityAnswer } from "../../../src/repository/ladder/abilities.ts";
 import { ASSESS_INSTRUCTIONS } from "../../../src/repository/extraction/workers/assess.ts";
 import { EXTRACT_INSTRUCTIONS } from "../../../src/repository/extraction/workers/extract.ts";
 import { nextHeard, nextTest } from "../../../src/repository/tools.ts";
 import { tempStore } from "../helpers.ts";
+import { said } from "./ladder-fixture.ts";
 
 // The level's floor and ceiling from the ability states. Times are built in local time, so the
 // study day (starts at 04:00 local) is the same in every time zone.
@@ -91,7 +92,8 @@ it("moves a level outside its bounds to the nearest bound, and keeps one inside"
   assert.equal(clampLevel("produces", range), "produces_with_help");
   assert.equal(clampLevel("produces", { lowest: "unknown", highest: "claimed" }), "claimed");
   // The assessor's line on the range replaces the cap line. Reliable needs two question types.
-  assert.ok(ASSESS_INSTRUCTIONS.includes("- abilities gives the state of each ability on the item's two ladders: not_tested, not_passed_yet, passed (right without help at least once) or reliable (right without help three times, on more than one day and in more than one question type since the last miss, counting only answers given since this rule was added whose ability the app set; an ability that was already reliable when question types started to count keeps it until its next miss). level_range gives the lowest and the highest level these states allow. Pick a level inside level_range. The app moves a level outside it to the nearest end."));
+  // The spoken ladder: the assessor sees three ladders, and spoken answers never change the range.
+  assert.ok(ASSESS_INSTRUCTIONS.includes("- abilities gives the state of each ability on the item's three ladders, written, heard and spoken: not_tested, not_passed_yet, passed (right without help at least once) or reliable (right without help three times, on more than one day and in more than one question type since the last miss, counting only answers given since this rule was added whose ability the app set; an ability that was already reliable when question types started to count keeps it until its next miss; a spoken ability needs no second question type). level_range gives the lowest and the highest level the written and heard states allow; spoken answers never change it. Pick a level inside level_range. The app moves a level outside it to the nearest end."));
   assert.ok(!ASSESS_INSTRUCTIONS.includes("The app allows \"produces\" only when"), "the cap line is gone");
 });
 
@@ -107,4 +109,54 @@ it("a word used unprompted is recorded, is never a pass on the ladder and never 
   // A wrong unprompted use cancels nothing either.
   assert.deepEqual(nextTest([{ modality: "wrote", task: "free_recall", outcome: "right", help: "none", question_form: "own_sentence" }, { modality: "wrote", task: "unprompted", outcome: "wrong", help: "none" }]).form, "own_sentence");
   assert.ok(EXTRACT_INSTRUCTIONS.includes("- incidental: the learner used it on their own, without being asked. A correct use of this kind is recorded with task unprompted. Skip trivial words."));
+});
+
+// ─── spoken answers and levels ────────────────────────────────────────────
+
+it("spoken answers never set a word's level range: only spoken answers give the range of no answers, and spoken answers beside written ones change nothing", () => {
+  const sayings = [right(said("say_own"), day(1)), right(said("say_own"), day(1, 15)), right(said("say_own"), day(2))];
+  assert.equal(wordStates(sayings, R).spoken[0]!.state, "reliable", "the spoken abilities are reliable");
+  assert.equal(bounds(sayings), bounds([]), "the same range as no answers");
+  assert.equal(bounds(sayings, ["knows"]), bounds([], ["knows"]), "a knows claim still gives claimed");
+  const written = [right(drill("read_pick"), day(1)), wrong(drill("write_cued"), day(2))];
+  assert.equal(bounds([...written, ...sayings, wrong(said("say_translate"), day(3))]), bounds(written), "the range of the written answers alone");
+  const pass = [right(drill("write_cued"), day(1)), right(drill("write_cued"), day(2)), right(drill("write_cued"), day(3))];
+  assert.equal(bounds([...pass, ...sayings]), bounds(pass));
+});
+
+it("withoutSpoken leaves out the answers to a spoken form and keeps every other answer", () => {
+  const kept = [right(drill("read_pick"), day(1)), right(quizPick, day(1)), right(unprompted, day(1)), { ...right(drill("write_cued"), day(1)), modality: "spoke" }];
+  assert.deepEqual(withoutSpoken([right(said("say_read"), day(1)), ...kept, wrong(said("say_own"), day(2))]), kept);
+});
+
+it("the assessor's abilities list the spoken abilities after the written and the heard ones, easiest first, with their states", () => {
+  const answers = [right(drill("write_cued"), day(1)), right(said("say_translate"), day(1)), wrong(said("say_reply"), day(2))];
+  const values = stateValues(wordStates(answers, R));
+  assert.deepEqual(Object.keys(values), ["read_pick", "write_cued", "write_free", "own_sentence", "hear_pick", "hear_type", "say_read", "say_repeat", "say_translate", "say_reply", "say_own"]);
+  assert.deepEqual([values.say_read, values.say_repeat, values.say_translate, values.say_reply, values.say_own], ["passed", "passed", "passed", "not_passed_yet", "not_tested"]);
+});
+
+it("a stored level is moved the same way whether or not the word also has spoken answers", t => {
+  const { store, dispose } = tempStore(); t.after(dispose);
+  const claim = { modality: null, task: null, help: null, outcome: null, claim: "knows", used_form: null, quote: "I know it", fix: null, chat_id: "c1", occurred_at: "2026-11-01T10:00:00.000Z" };
+  const savedSpoken = (i: number) => ({ modality: "spoke", task: "free_recall", help: "none", outcome: "right", claim: null, used_form: "x", quote: "x", fix: null, chat_id: "c1",
+    question_form: "say_own", question_type: "speaking", occurred_at: `2026-11-0${2 + i}T10:00:00.000Z` });
+  const save = (form: string, rows: Record<string, unknown>[]) => {
+    const { itemIds: [id] } = store.saveBatch("c1", `b-${form}`, [{ ref: "w", language: "es", kind: "word", form, form_key: form, meaning: form }],
+      rows.map((r, i) => ({ ...r, message_id: `${form}-${i}`, item_ref: "w" })) as never);
+    store.saveAssessment({ item_id: id!, level: "understands", reason: "r", weak_points: null, trigger: "threshold", model: "p/m",
+      last_observation_id: Math.max(...store.allObservations(id!).map(o => o.id)), created_at: "2026-11-10T10:00:00.000Z" }, [], undefined);
+    return id!;
+  };
+  const plain = save("casa", [claim]);
+  const withSpoken = save("mesa", [claim, savedSpoken(0), savedSpoken(1), savedSpoken(2)]);
+  correctLevels(store, "2026-11-20T10:00:00.000Z", [plain, withSpoken]);
+  assert.deepEqual([store.currentAssessment(plain)!.level, store.currentAssessment(withSpoken)!.level], ["claimed", "claimed"]);
+});
+
+it("a word said on its own in a speaking answer lifts no level ceiling; one typed on its own still does", () => {
+  const saidOnItsOwn: Shape = { modality: "spoke", task: "unprompted", question_form: null, question_type: null };
+  assert.equal(bounds([right(saidOnItsOwn, day(1))]), "unknown / unknown");
+  assert.equal(bounds([right(saidOnItsOwn, day(1))], ["knows"]), "unknown / claimed");
+  assert.equal(bounds([right(unprompted, day(1))]), "unknown / understands");
 });

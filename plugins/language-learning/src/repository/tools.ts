@@ -7,12 +7,12 @@ import { compact } from "./extraction/pipeline.ts";
 import { DUE_DESCRIPTION, LOOKUP_DESCRIPTION } from "./sessions/instructions.ts";
 import { isDue, studyDay } from "./ladder/scheduler.ts";
 import { LEVELS } from "./ladder/weights.ts";
-import type { DrillForm } from "./questions/drill.ts";
+import type { LadderForm, SpokenForm } from "./ladder/spoken-forms.ts";
 import { parseDeclared, posedProblems, problemSnapshot, toolResults, type LhMessage } from "./extraction/transcript.ts";
 import { practiceType } from "./questions/practice-types.ts";
 import { itemOf } from "./words/word-match.ts";
 import { tokenSiblings } from "./extraction/candidates.ts";
-import { DAY_START, HEARD, STATE_VALUE, WRITTEN, abilityStates, stepOf, trackStep, wordStates, type Ability, type AbilityAnswer, type AbilityState, type Attempt, type Step } from "./ladder/abilities.ts";
+import { DAY_START, HEARD, SPOKEN, STATE_VALUE, WRITTEN, abilityStates, stepOf, trackStep, wordStates, type Ability, type AbilityAnswer, type AbilityState, type Attempt, type Step } from "./ladder/abilities.ts";
 
 type ToolList = ReturnType<Parameters<PluginBackendContext["registerTools"]>[0]["create"]>;
 
@@ -117,13 +117,29 @@ export function nextHeard(attempts: readonly Attempt[], reliableSince?: string, 
   return allReliable ? undefined : { ...HEARD[0]! };
 }
 
+/** The spoken next step: with an open miss at say_translate or harder, that step (the easiest of several); else one
+ * step above the hardest pass at say_translate or harder, say_translate with none, and say_own once say_own is passed.
+ * A miss or a pass at say_repeat or say_read alone does not move it: those two are follow-ups right after a spoken
+ * miss. `spoken` is the spoken track's abilities, hardest first, as wordStates gives them. */
+export function nextSpoken(spoken: readonly Ability[]): { form: SpokenForm } {
+  const upper = spoken.slice(0, SPOKEN.findIndex(s => s.form === "say_translate") + 1);
+  const missed = upper.flatMap((a, i) => (a.openMissAt !== null ? [i] : []));
+  if (missed.length) return { form: upper[Math.max(...missed)]!.form as SpokenForm };
+  const hardest = upper.findIndex(a => a.state === "passed" || a.state === "reliable");
+  return { form: (hardest < 0 ? "say_translate" : SPOKEN[Math.max(hardest - 1, 0)]!.form) as SpokenForm };
+}
+
+/** The tracks by name. */
+const TRACKS = { written: WRITTEN, heard: HEARD, spoken: SPOKEN } as const;
+
 /** The ladder step an answer was given to, by the same stepOf the ladders use, or null for an answer on no step
- * (unprompted use, a claim, an answer off both tracks). */
-export function ladderPlace(a: Attempt): { track: "written" | "heard"; form: DrillForm } | null {
-  const written = stepOf(WRITTEN, a);
-  if (written >= 0) return { track: "written", form: WRITTEN[written]!.form };
-  const heard = stepOf(HEARD, a);
-  return heard >= 0 ? { track: "heard", form: HEARD[heard]!.form } : null;
+ * (unprompted use, a claim, an answer off the three tracks). */
+export function ladderPlace(a: Attempt): { track: "written" | "heard" | "spoken"; form: LadderForm } | null {
+  for (const track of ["written", "heard", "spoken"] as const) {
+    const step = stepOf(TRACKS[track], a);
+    if (step >= 0) return { track, form: TRACKS[track][step]!.form };
+  }
+  return null;
 }
 
 /** One answer with its date, oldest first, for the page's ladder view. */
@@ -138,7 +154,7 @@ const clears = (rightStep: number, missStep: number) => rightStep <= missStep;
 export function fixedSince<A extends DatedAttempt & { id: number }>(mistake: A, answers: readonly A[]): boolean {
   const place = mistake.outcome === "wrong" || mistake.outcome === "partial" ? ladderPlace(mistake) : null;
   if (!place) return false;
-  const track = place.track === "written" ? WRITTEN : HEARD;
+  const track = TRACKS[place.track];
   const missStep = stepOf(track, mistake);
   const at = Date.parse(mistake.occurred_at);
   return answers.some(a => {
@@ -159,18 +175,19 @@ export function fixedSince<A extends DatedAttempt & { id: number }>(mistake: A, 
  * after the reliable_since time; before it, counting starts at that time), `wasReliable` whether it was reliable
  * before that miss, and `counted` what counts toward reliable since. */
 export interface LadderStep {
-  form: DrillForm; passed: boolean; passedAt: string | null;
+  form: LadderForm; passed: boolean; passedAt: string | null;
   openMiss: { at: string } | null; helpedAt: string | null;
   state: AbilityState; missedAt: string | null; countsFromMiss: boolean; wasReliable: boolean; counted: Ability["counted"];
 }
 /** One track: the hardest pass, the steps it fills, whether any answer was placed on it, and
  * whether it has an open miss (the red mark). Steps easiest first. */
-export interface LadderTrack { hardest: DrillForm | null; filled: number; tested: boolean; openMiss: boolean; steps: LadderStep[] }
-/** The next tests are what nextTest and nextHeard give; next_heard is null once every heard ability is reliable. The
- * learner's right unprompted uses, which sit on no step. */
-export interface LadderView { written: LadderTrack; heard: LadderTrack; next_test: NextTest; next_heard: NextTest | null; unprompted: number }
+export interface LadderTrack { hardest: LadderForm | null; filled: number; tested: boolean; openMiss: boolean; steps: LadderStep[] }
+/** The next tests are what nextTest, nextHeard and nextSpoken give; next_heard is null once every heard ability is
+ * reliable. The learner's right unprompted uses, which sit on no step. */
+export interface LadderView { written: LadderTrack; heard: LadderTrack; spoken: LadderTrack; next_test: NextTest; next_heard: NextTest | null; next_spoken: { form: SpokenForm } | null; unprompted: number }
 
-function trackView(track: readonly Step[], attempts: readonly AbilityAnswer[], reliableSince: string | undefined, twoTypesSince: string | undefined): LadderTrack {
+/** One track's view from its abilities (hardest first, as wordStates gives them) and the word's answers. */
+function trackView(track: readonly Step[], attempts: readonly AbilityAnswer[], abilities: readonly Ability[], reliableSince: string | undefined): LadderTrack {
   const helpedAt: (string | null)[] = track.map(() => null);
   let tested = false;
   walk(track, attempts, {
@@ -178,7 +195,6 @@ function trackView(track: readonly Step[], attempts: readonly AbilityAnswer[], r
     miss() { tested = true; },
     helped(step, a) { tested = true; helpedAt[step] = a.occurred_at; },
   });
-  const abilities = abilityStates(track, attempts, { reliableSince, twoTypesSince });
   const steps: LadderStep[] = abilities.map((a, i) => ({
     form: a.form, passed: a.state === "passed" || a.state === "reliable", passedAt: a.passedAt,
     openMiss: a.openMissAt === null ? null : { at: a.openMissAt }, helpedAt: helpedAt[i]!,
@@ -190,13 +206,16 @@ function trackView(track: readonly Step[], attempts: readonly AbilityAnswer[], r
     openMiss: steps.some(s => s.openMiss !== null), steps: steps.reverse() };
 }
 
-/** The repository page's view of a word's two ladders, on the same rules as nextTest, nextHeard and abilityStates: no
- * rule of its own. `attempts` are the word's answers (no claims), oldest first; `reliableSince` is the time the
+/** The repository page's view of a word's three ladders, on the same rules as nextTest, nextHeard, nextSpoken and
+ * abilityStates: no rule of its own. `attempts` are the word's answers (no claims), oldest first; `reliableSince` is the time the
  * database was created, before which no answer counts toward reliable; `twoTypesSince` is when the two-types rule turned on. */
 export function ladderView(attempts: readonly AbilityAnswer[], reliableSince?: string, twoTypesSince?: string): LadderView {
+  const states = wordStates(attempts, reliableSince, twoTypesSince);
   return {
-    written: trackView(WRITTEN, attempts, reliableSince, twoTypesSince), heard: trackView(HEARD, attempts, reliableSince, twoTypesSince),
+    written: trackView(WRITTEN, attempts, states.written, reliableSince), heard: trackView(HEARD, attempts, states.heard, reliableSince),
+    spoken: trackView(SPOKEN, attempts, states.spoken, reliableSince),
     next_test: nextTest(attempts), next_heard: nextHeard(attempts, reliableSince, twoTypesSince) ?? null,
+    next_spoken: nextSpoken(states.spoken),
     unprompted: attempts.filter(a => a.task === "unprompted" && a.outcome === "right").length,
   };
 }
@@ -316,25 +335,31 @@ export const HEARD_DONE = "heard forms reliable";
  * of the answers that count toward reliable when it is passed or reliable. */
 type DueAbility = { state: "not_tested" | "not_passed_yet" | "passed" | "reliable"; types?: string[] };
 
-/** Every written ability and, only while `heard`, every heard one, easiest first, keyed by form. */
-function dueAbilities(answers: readonly AbilityAnswer[], reliableSince: string | undefined, twoTypesSince: string | undefined, heard: boolean): Record<string, DueAbility> {
-  const states = wordStates(answers, reliableSince, twoTypesSince);
+/** Every written ability, only while `heard` every heard one, and only while `spoken` every spoken one, easiest first,
+ * keyed by form. */
+function dueAbilities(states: ReturnType<typeof wordStates>, heard: boolean, spoken: boolean): Record<string, DueAbility> {
   const out: Record<string, DueAbility> = {};
-  for (const a of [...[...states.written].reverse(), ...(heard ? [...states.heard].reverse() : [])]) {
+  for (const a of [...[...states.written].reverse(), ...(heard ? [...states.heard].reverse() : []), ...(spoken ? [...states.spoken].reverse() : [])]) {
     out[a.form] = a.state === "passed" || a.state === "reliable" ? { state: STATE_VALUE[a.state], types: a.counted.types } : { state: STATE_VALUE[a.state] };
   }
   return out;
 }
 
-function nextForms(attempts: readonly AbilityAnswer[], reliableSince: string | undefined, twoTypesSince: string | undefined, heard: boolean): { next_test: NextTest; next_heard?: NextTest | typeof HEARD_DONE } {
-  if (!heard) return { next_test: nextTest(attempts) };
-  return { next_test: nextTest(attempts), next_heard: nextHeard(attempts, reliableSince, twoTypesSince) ?? HEARD_DONE };
+/** `spokenStates` is the spoken track's abilities, as wordStates gives them. */
+function nextForms(attempts: readonly AbilityAnswer[], spokenStates: readonly Ability[], reliableSince: string | undefined, twoTypesSince: string | undefined, heard: boolean, spoken: boolean):
+  { next_test: NextTest; next_heard?: NextTest | typeof HEARD_DONE; next_spoken?: { form: SpokenForm } } {
+  return {
+    next_test: nextTest(attempts),
+    ...(heard ? { next_heard: nextHeard(attempts, reliableSince, twoTypesSince) ?? HEARD_DONE } : {}),
+    ...(spoken ? { next_spoken: nextSpoken(spokenStates) } : {}),
+  };
 }
 
 /** Due items, most overdue first; ties → lowest level, then id. In a practice chat, with the
- * session's progress. Each item has its abilities, its written next_test and, only while `heard` (hear drills
- * can be posed now), its heard abilities and its next_heard. */
-export function dueItems(store: Store, language: string, params: { limit?: number; early?: boolean }, now = Date.now(), session?: PracticeSession, heard = true) {
+ * session's progress. Each item has its abilities, its written next_test, only while `heard` (hear drills
+ * can be posed now) its heard abilities and its next_heard, and only while `spoken` (speaking questions can be
+ * posed in this language) its spoken abilities and its next_spoken. */
+export function dueItems(store: Store, language: string, params: { limit?: number; early?: boolean }, now = Date.now(), session?: PracticeSession, heard = true, spoken = false) {
   const settings = store.settings();
   const max = Math.min(Math.max(1, Math.floor(params.limit ?? settings.dueLimit)), settings.dueCeiling);
   const rank = (level: string | null) => LEVELS.indexOf((level ?? "unknown") as never);
@@ -347,9 +372,11 @@ export function dueItems(store: Store, language: string, params: { limit?: numbe
   const reliableSince = store.reliableSince(), twoTypesSince = store.twoTypesSince();
   const items = picked.map(i => {
     const answers = store.datedAttempts(i.id);
+    const states = wordStates(answers, reliableSince, twoTypesSince);
     return {
       id: i.id, form: i.form, kind: i.kind, meaning: i.meaning,
-      level: i.level ?? "not assessed", weak_points: i.weak_points ?? undefined, due: i.due, abilities: dueAbilities(answers, reliableSince, twoTypesSince, heard), ...nextForms(answers, reliableSince, twoTypesSince, heard),
+      level: i.level ?? "not assessed", weak_points: i.weak_points ?? undefined, due: i.due, abilities: dueAbilities(states, heard, spoken),
+      ...nextForms(answers, states.spoken, reliableSince, twoTypesSince, heard, spoken),
     };
   });
   return { items, due_total: due.length, ...(due.length === 0 ? { nothing_due: true as const } : {}), ...(early ? { early: true as const } : {}),
@@ -360,8 +387,10 @@ type ToolAgent = "prober" | "teacher" | "practice";
 
 /** Outside the language kinds → no tools. due_items for the practice agent and, read-only, the prober;
  * lookup_items for every agent. `speechReady` is asked with the session's language on each due_items call: while it is false, items carry no next_heard.
+ * `spokenReady` likewise: while it is false, items carry no next_spoken and no spoken abilities.
  * create() must stay synchronous (node:sqlite is). */
-export function createTools(store: Store, kind: { language: string; shape: KindShape } | null, agent: ToolAgent, session?: () => PracticeSession, speechReady: (language: string) => boolean = () => true): ToolList {
+export function createTools(store: Store, kind: { language: string; shape: KindShape } | null, agent: ToolAgent, session?: () => PracticeSession,
+  speechReady: (language: string) => boolean = () => true, spokenReady: (language: string) => boolean = () => false): ToolList {
   if (!kind) return [];
   const { language } = kind;
   const tools: unknown[] = [{
@@ -376,7 +405,7 @@ export function createTools(store: Store, kind: { language: string; shape: KindS
       properties: { limit: { type: "integer", minimum: 1, maximum: store.settings().dueCeiling }, early: { type: "boolean" } } },
     async execute(_id: string, params: { limit?: number; early?: boolean }) {
       const progress = agent === "practice" && kind.shape === "practice" && session ? session() : undefined;
-      return result(dueItems(store, language, params ?? {}, Date.now(), progress, speechReady(language)));
+      return result(dueItems(store, language, params ?? {}, Date.now(), progress, speechReady(language), spokenReady(language)));
     },
   });
   return tools as ToolList;

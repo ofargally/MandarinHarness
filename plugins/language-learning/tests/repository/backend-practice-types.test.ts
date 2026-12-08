@@ -298,3 +298,33 @@ it("registers a practice problem type through one helper: offered in the practic
   practice.dispose();
   assert.equal(fake(), undefined, "released on dispose");
 });
+
+it("a practice problem type can be removed: its registration is released at once, a later sync does not bring it back, and removing it twice is harmless", t => {
+  const temp = tempStore(); t.after(temp.dispose);
+  const registered = new Map<string, any>();
+  const offs: string[] = [];
+  const ctx = { manifest: { id: "language-learning" }, registerProblemType(definition: { id: string }) {
+    if (registered.has(definition.id)) throw new Error(`Duplicate problem type: ${definition.id}`);
+    registered.set(definition.id, definition);
+    return () => { offs.push(definition.id); if (registered.get(definition.id) === definition) registered.delete(definition.id); };
+  } } as unknown as PluginBackendContext;
+  const practice = createPracticeProblems(ctx, { practiceLanguage: () => "es", declaredOnce: (language, target) => declaredOnce(temp.store, language, target) });
+  const checks = { practiceOnly: "Only practice.", problems: () => [], submissionProblems: () => [], process: () => ({}) };
+  const definition = (id: string) => ({ id, label: id, contractVersion: 1, tool: { toolName: id, description: "Pose it." }, problemSchema: { type: "object" }, submissionSchema: { type: "object" } });
+  practice.sync(["es"]);
+  const keep = practice.registerPracticeProblem(definition("kept"), checks);
+  const off = practice.registerPracticeProblem(definition("removed"), checks);
+  assert.deepEqual([...registered.keys()].sort(), ["kept", "removed"]);
+  off();
+  assert.deepEqual([...registered.keys()], ["kept"], "released at once");
+  assert.deepEqual(offs, ["removed"]);
+  off();
+  assert.deepEqual(offs, ["removed"], "a second call does nothing");
+  practice.sync(["es", "zh"]);
+  assert.deepEqual([...registered.keys()], ["kept"], "a later sync does not register it again");
+  assert.deepEqual(registered.get("kept").sessionKinds, ["language-learning:es-practice", "language-learning:zh-practice"]);
+  keep();
+  assert.equal(registered.size, 0, "the other type's removal releases it too");
+  practice.dispose();
+  assert.equal(registered.size, 0);
+});

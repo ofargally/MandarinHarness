@@ -58,7 +58,8 @@ export function billDetail(itemId: number): WordDetail {
       { form: "hear_pick", passed: true, passedAt: "2026-11-26T10:00:00.000Z", openMiss: null, helpedAt: null, state: "passed", missedAt: null, countsFromMiss: false, wasReliable: false, counted: counted(2, 2) },
       { form: "hear_type", passed: true, passedAt: "2026-11-27T12:00:00.000Z", openMiss: null, helpedAt: null, state: "passed", missedAt: null, countsFromMiss: false, wasReliable: false, counted: counted(1, 1) },
     ] },
-    next_test: { modality: "wrote", task: "cued_recall", form: "write_cued" }, next_heard: { modality: "heard", task: "cued_recall", form: "hear_type" }, unprompted: 2,
+    spoken: { hardest: null, filled: 0, tested: false, openMiss: false, steps: SPOKEN_STEPS.map(empty) },
+    next_test: { modality: "wrote", task: "cued_recall", form: "write_cued" }, next_heard: { modality: "heard", task: "cued_recall", form: "hear_type" }, next_spoken: { form: "say_translate" }, unprompted: 2,
   };
   return {
     item: { id: itemId, language: "zh", kind: "word", form: "买单", meaning: "to pay the bill" },
@@ -74,8 +75,11 @@ export function billDetail(itemId: number): WordDetail {
 const blankLadder = (): LadderView => ({
   written: { hardest: null, filled: 0, tested: false, openMiss: false, steps: ["read_pick", "write_cued", "write_free", "own_sentence"].map(empty) },
   heard: { hardest: null, filled: 0, tested: false, openMiss: false, steps: ["hear_pick", "hear_type"].map(empty) },
-  next_test: { modality: "wrote", task: "cued_recall", form: "write_cued" }, next_heard: { modality: "heard", task: "cued_recall", form: "hear_type" }, unprompted: 0,
+  spoken: { hardest: null, filled: 0, tested: false, openMiss: false, steps: SPOKEN_STEPS.map(empty) },
+  next_test: { modality: "wrote", task: "cued_recall", form: "write_cued" }, next_heard: { modality: "heard", task: "cued_recall", form: "hear_type" }, next_spoken: { form: "say_translate" }, unprompted: 0,
 });
+/** The spoken track's steps, easiest first: the fixtures have no spoken answer. */
+const SPOKEN_STEPS = ["say_read", "say_repeat", "say_translate", "say_reply", "say_own"];
 
 /** A plain detail: no answers, never assessed, nothing fetched. */
 export function plainDetail(itemId: number, form: string, partial: Partial<WordDetail> = {}): WordDetail {

@@ -113,7 +113,8 @@ it("overview gives each word its two ladder bars with open-miss marks, spellings
   const byForm = Object.fromEntries(data.items.map((i: any) => [i.form, i]));
   assert.equal(data.recentLanguage, "zh", "the language of the most recent language session; other sessions do not count");
   // A bar carries each ability's state, easiest first, in place of a count of steps.
-  assert.deepEqual(byForm.casa.bars, { written: { steps: [{ form: "read_pick", state: "passed" }, { form: "write_cued", state: "passed" }, { form: "write_free", state: "not_tested" }, { form: "own_sentence", state: "not_tested" }], tested: true, openMiss: false }, heard: { steps: [{ form: "hear_pick", state: "not_tested" }, { form: "hear_type", state: "not_tested" }], tested: false, openMiss: false } }, "reads, not yet heard: never tested by ear");
+  assert.deepEqual(byForm.casa.bars, { written: { steps: [{ form: "read_pick", state: "passed" }, { form: "write_cued", state: "passed" }, { form: "write_free", state: "not_tested" }, { form: "own_sentence", state: "not_tested" }], tested: true, openMiss: false }, heard: { steps: [{ form: "hear_pick", state: "not_tested" }, { form: "hear_type", state: "not_tested" }], tested: false, openMiss: false },
+    spoken: { steps: ["say_read", "say_repeat", "say_translate", "say_reply", "say_own"].map(form => ({ form, state: "not_tested" })), tested: false, openMiss: false } }, "reads, not yet heard: never tested by ear");
   // Changed with the ladder rework: a miss cancels nothing.
   assert.deepEqual(byForm.perro.bars.written, { steps: [{ form: "read_pick", state: "passed" }, { form: "write_cued", state: "passed" }, { form: "write_free", state: "not_tested" }, { form: "own_sentence", state: "not_tested" }], tested: true, openMiss: true }, "the pass stands and the miss is open");
   assert.deepEqual(byForm.hola.bars.heard, { steps: [{ form: "hear_pick", state: "passed" }, { form: "hear_type", state: "not_tested" }], tested: true, openMiss: false });
@@ -131,6 +132,34 @@ it("overview gives each word its two ladder bars with open-miss marks, spellings
   assert.equal(data.pronunciationsNeeded, 4, "missing or out of date: casa, hola, cuenta missing, perro out of date");
   assert.equal((await call("overview", { language: "zh" })).pronunciationsNeeded, 0, "the count follows the language filter");
   assert.equal("pronunciations_stale" in byForm.casa, false, "the raw columns stay out of the page data");
+});
+
+it("overview sends the Spoken bar of every word, easiest first, whatever the speaking switch; item-detail sends the spoken ladder, its next step and the spoken step of an answer", async t => {
+  const h = harness(t, [{ id: "c1", updatedAt: "2026-11-18T12:00:00Z", messages: closedChat, kind: LESSON }], { languages: ["es"] });
+  await flush();
+  const call = async (name: string, input?: unknown) => await h.handlers.get(name)!(input) as any;
+  const db = h.db();
+  const word = (form: string) => ({ ref: form, language: "es", kind: "word" as const, form, form_key: form, meaning: form });
+  const said = (message_id: string, extra: object = {}) => ev(message_id, { modality: "spoke", question_form: "say_translate", question_type: "speaking", ...extra });
+  db.saveBatch("c1", "b1", [word("casa"), word("perro"), word("gato")], [
+    { ...said("u1"), item_ref: "casa" },
+    { ...said("u1", { question_form: "say_reply", task: "free_recall", outcome: "wrong", fix: "perro" }), item_ref: "perro" },
+    { ...ev("u1"), item_ref: "gato" },
+  ]);
+  const data = await call("overview", {});
+  const byForm = Object.fromEntries(data.items.map((i: any) => [i.form, i]));
+  const spoken = (list: string[]) => ["say_read", "say_repeat", "say_translate", "say_reply", "say_own"].map((form, i) => ({ form, state: list[i] }));
+  assert.deepEqual(byForm.casa.bars.spoken, { steps: spoken(["passed", "passed", "passed", "not_tested", "not_tested"]), tested: true, openMiss: false }, "a pass at Translate passes the easier steps");
+  assert.deepEqual(byForm.perro.bars.spoken, { steps: spoken(["not_tested", "not_tested", "not_tested", "not_passed", "not_tested"]), tested: true, openMiss: true }, "an open miss at Reply");
+  assert.deepEqual(byForm.gato.bars.spoken, { steps: spoken(["not_tested", "not_tested", "not_tested", "not_tested", "not_tested"]), tested: false, openMiss: false }, "no spoken answer: five steps not tested");
+  assert.equal(byForm.casa.bars.written.tested, false, "a spoken answer is on no written step");
+
+  const detail = await call("item-detail", { itemId: byForm.casa.id });
+  assert.deepEqual(detail.ladder.spoken.steps.map((s: any) => [s.form, s.state]), [["say_read", "passed"], ["say_repeat", "passed"], ["say_translate", "passed"], ["say_reply", "not_tested"], ["say_own", "not_tested"]]);
+  assert.deepEqual(detail.ladder.next_spoken, { form: "say_reply" }, "one step above the pass");
+  assert.deepEqual(detail.observations.map((o: any) => o.step), [{ track: "spoken", form: "say_translate" }]);
+  assert.deepEqual((await call("item-detail", { itemId: byForm.gato.id })).ladder.next_spoken, { form: "say_translate" }, "sent always, like next_heard");
+  assert.deepEqual((await call("item-detail", { itemId: byForm.perro.id })).ladder.next_spoken, { form: "say_reply" }, "stays at the open miss");
 });
 
 it("item-detail gives the ladder view, the unprompted count, dated claims, pronunciations, each quote's session title and date, and whether an extractor model is pinned", async t => {

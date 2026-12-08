@@ -8,7 +8,8 @@ import { languageName } from "../sessions/languages.ts";
 import { GAP, displayForm, formKey, markFold, romanized, spacedScript, trimEnds } from "../words/normalize.ts";
 import { holdsForm, holdsWord, itemOf, namedForm, wordKeys } from "../words/word-match.ts";
 import { parseDeclared, renderAll, selectBatch, type Batch } from "./transcript.ts";
-import { FORM_TESTS } from "../questions/drill.ts";
+import { formTest } from "../ladder/spoken-forms.ts";
+import { spokenRow, type SpokenTarget } from "../questions/spoken-evidence.ts";
 import { languageKind } from "../sessions/kinds.ts";
 import { regionOf } from "../sessions/settings.ts";
 import { dueStatus, type ObservationFacts } from "../ladder/weights.ts";
@@ -387,6 +388,8 @@ function messageMarks(store: Store, language: string, chatId: string, batch: Bat
     if (!m.rebuild || !m.test || !Array.isArray(m.test.target)) continue;
     namedForms.set(m.id, m.test.target.flatMap(entry => { const form = namedForm(entry); return form === null ? [] : [{ entry, form }]; }));
   }
+  // A speaking answer's words: the card's result on each overrules the extractor's row on it (spoken-evidence.ts).
+  const spokenMessages = new Map(batch.messages.flatMap(m => (m.spoken ? [[m.id, { targets: m.spoken.map(sp => ({ sp, declared: declaredOf([sp.entry]) })) }] as const] : [])));
   return {
     chatId, evidence, declaredOf, rebuild, codeAnswers, namedForms,
     occurredAt: (messageId: string) => new Date(timestamps.get(messageId) ?? Date.now()).toISOString(),
@@ -408,6 +411,11 @@ function messageMarks(store: Store, language: string, chatId: string, batch: Bat
       const answered = afterFirst.get(messageId);
       return !!answered && isDeclared(answered, target, proposedKey);
     },
+    /** Whether the message is a speaking answer. */
+    spoken: (messageId: string) => spokenMessages.has(messageId),
+    /** The card's result on a word of a speaking answer, or null for any other word. */
+    spokenTargetOf: (messageId: string, target: Target, proposedKey: string | null): SpokenTarget | null =>
+      spokenMessages.get(messageId)?.targets.find(t => isDeclared(t.declared, target, proposedKey))?.sp ?? null,
   };
 }
 type MessageMarks = ReturnType<typeof messageMarks>;
@@ -498,7 +506,14 @@ function addExtractorRows(rows: BatchRows, { language, extracted, match: { targe
     const kept = item.observations.filter(o => !(facts.insidePhrase(o.message_id, target, index) && !marks.testOf(o.message_id, target, proposedKey)));
     if (!kept.length) return;
     rows.use(target);
-    for (const o of kept) {
+    for (const given of kept) {
+      let o = given;
+      if (marks.spoken(o.message_id)) {
+        const ruled = spokenRow({ outcome: o.outcome ?? null, help: o.help ?? null, claim: o.claim ?? null, used_form: o.used_form ?? null, spelling: o.spelling === true },
+          marks.spokenTargetOf(o.message_id, target, proposedKey), evidence[o.message_id] ?? "");
+        if (!ruled) continue;
+        o = { ...o, ...ruled } as typeof o;
+      }
       if (!rows.first(target, o.message_id)) continue;
       const test = marks.testOf(o.message_id, target, proposedKey);
       const base = {
@@ -596,7 +611,7 @@ function addCodeRows(rows: BatchRows, { store, language, batch, extracted, match
     rows.use(target);
     const claim = code.claim ?? null;
     rows.add(target, {
-      modality: claim ? null : code.modality ?? FORM_TESTS[code.form].modality, task: claim ? null : code.task ?? FORM_TESTS[code.form].task,
+      modality: claim ? null : code.modality ?? formTest(code.form).modality, task: claim ? null : code.task ?? formTest(code.form).task,
       // A claim keeps the form only on a word the message tests, as the extractor's claims do (a tapped supporting word has none).
       question_form: claim && !marks.testOf(m.id, target, proposedKey) ? null : code.form, question_type: claim ? null : code.type, help: claim ? null : code.help ?? "none", outcome: claim ? null : code.outcome ?? null, claim,
       used_form: claim ? null : code.usedForm ?? code.quote, usage: null, quote: code.quote, fix: null, chat_id: chatId, message_id: m.id, occurred_at: marks.occurredAt(m.id),
