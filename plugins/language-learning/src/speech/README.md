@@ -1,7 +1,8 @@
 # Text-to-speech
 
-The speech part of Language Learning, for **listening questions** and **dialogue questions**. The agent
-poses a question that the learner can only answer by hearing synthesized speech. It works
+The speech part of Language Learning, for **listening questions**, **dialogue questions** and
+**speaking questions**. In the first two, the agent poses a question that the learner can only
+answer by hearing synthesized speech. It works
 for any language the selected voice model speaks. The spoken text stays hidden until the
 learner answers; then it appears as a transcript with replay.
 
@@ -9,6 +10,8 @@ learner answers; then it appears as a transcript with replay.
   question about it.
 - A **dialogue question**: 2 or 3 speakers talk to each other. The learner overhears the
   conversation and answers 1–4 questions about what the speakers mean to each other.
+- A **speaking question**: the learner says a sentence out loud, and the card compares what
+  was heard with a natural sentence. It is off until you turn it on.
 
 Speech comes from **ElevenLabs** with your own API key. The provider sits behind a
 small interface so others can be added later.
@@ -20,10 +23,10 @@ Enable Language Learning in **Settings → Core plugins**, then open its setting
 1. **Provider**: ElevenLabs (the only provider in this version).
 2. **API key**: paste an ElevenLabs API key and press **Save key**. Only a format check
    runs on save; the key is not tested against ElevenLabs. A restricted key needs
-   "Text to Speech" and "Models: Read". The voice lists also need "Voices: Read";
-   everything else works without it.
+   "Text to Speech" and "Models: Read". The voice lists also need "Voices: Read", and
+   speaking questions need "Speech to Text"; everything else works without them.
 
-The section then has two parts that share the key.
+The section then has three parts that share the key.
 
 **Listening questions**
 
@@ -57,18 +60,29 @@ The section then has two parts that share the key.
    the speaker who is talking, and the line that is playing is highlighted. Turn it off to
    show the plain list of speakers.
 
+**Speaking questions**
+
+A switch, off by default. While it is on and Listening questions are ready, the lesson
+teacher and the practice tutor can pose speaking questions. Beside the switch: "Recordings
+are sent to ElevenLabs to be written down. They are deleted from this computer when the card
+is answered. What was heard in take 1 is saved with the chat."
+
+Under it, **Play both sentences after take 1**: on by default. After your first take the card
+plays the natural sentence and then your take. Off: nothing plays until you press Play.
+
 Each kind of question is **Ready** on its own:
 
 - Listening questions need an API key, a voice and a loaded model.
 - Dialogue questions need an API key, an Eleven v3 or v4 model and at least 2 voices.
+- Speaking questions need the switch on and Listening questions ready.
 
-Both question types and their instructions are offered only in the language sessions:
+The question types and their instructions are offered only in the language sessions:
 the lesson and practice kinds of each language listed in the repository settings. Native
 sessions never get them. When the languages list changes, they follow it. With no
 languages listed, they are offered nowhere.
 
 Only a ready kind's instructions reach the agent, and only then are new questions of that
-kind accepted. Changes apply from the next turn. Both question types stay registered
+kind accepted. Changes apply from the next turn. Listening and dialogue questions stay registered
 while the plugin is enabled and a language is listed, so a question that is already pending can always be
 answered, even after speech stops being ready for it or the app restarts: cached audio
 still plays, and otherwise **Continue another way** is available. While a kind is not
@@ -79,7 +93,7 @@ Writable plugin files live under `<learning data>/core-plugin-data/language-lear
 
 | File | Contents |
 | --- | --- |
-| `settings.json` | Provider; the listening voice and model; the dialogue model, voices, "Show questions", pause between lines and "Show who's speaking"; an optional voice per language (`languageVoices`); snapshots of both selected models' name, text limit and languages. A v0.1.0 file loads unchanged, and a file without `languageVoices` has no language voices. |
+| `settings.json` | Provider; the listening voice and model; the dialogue model, voices, "Show questions", pause between lines and "Show who's speaking"; the "Speaking questions" and "Play both sentences after take 1" switches; an optional voice per language (`languageVoices`); snapshots of both selected models' name, text limit and languages. A v0.1.0 file loads unchanged, and a file without `languageVoices` has no language voices. |
 | `credentials.json` | API keys per provider, owner-only (`0600`) on macOS and Linux, written atomically |
 | `cache/speech/` | Generated audio (see below) |
 
@@ -175,6 +189,39 @@ plugin keeps the key; use **Remove** to delete it.
   with its speaker, with audio tags such as `[sarcastic]` styled apart from the words.
   The whole dialogue and single lines can still be replayed.
 
+### Speaking questions
+
+The teacher asks you to say a sentence out loud. There are five tasks: Read it aloud,
+Repeat (hear it with no text, then say it), Translate, Reply and Use the word.
+
+Press Record and speak, up to 20 seconds. Listen to your take, record it again if you like,
+then press Compare. ElevenLabs writes down what it heard. The card shows the natural sentence
+next to what was heard and marks the words that differ. After the first take it plays the
+natural sentence, then your take, once. In Mandarin and Japanese the natural sentence shows
+its pronunciation after the first take.
+
+Press **Say it again** to practise, up to 5 takes. Take 1 is your answer; later takes are
+practice. **Submit answer** sends Take 1. In practice sessions the button reads **Submit**.
+Before the first take you can press **Skip** or **I don't know**. A skipped question never
+counts as a miss.
+
+The comparison is by spelling. It shows which words were written down. It says nothing
+about how they sounded, so a word that sounds the same but is written differently may be
+marked. Nothing checks pronunciation or tones.
+
+Each target word is looked for in the form it takes in the accepted sentence closest to your
+take, so a correct inflected form counts as heard. When you say an accepted sentence without
+the target word, the chip says "accepted sentence". When you use other words, the card makes
+no claim about the target words and the teacher judges them.
+
+Take 1 is saved to your word records, on each target word's Spoken ladder. A word counts as
+right when the teacher judges it used correctly and, where the card checked it, the card read
+"heard". A word the card read "not heard" counts as a miss. "I don't know" counts as a miss for
+every target word. Nothing is saved when you skip, or for a word the accepted sentence you said
+does not hold. If the speech service misheard you, you can tell the teacher in the chat, but
+a word the card read "not heard" still counts as a miss. In practice
+sessions the same card is a practice question, and only its first answer counts.
+
 ### Read aloud
 
 Select tutor text in a teaching or practice session, then press **Read aloud** in the
@@ -213,6 +260,9 @@ arguments and audio requests remain visible in browser developer tools.
 | Generation time | 30 s plus 20 s per 1,000 characters |
 | Concurrent generations | 2 across listening and dialogue audio (identical requests share one generation) |
 | Disk cache | 256 MiB, least recently used clips removed first; dialogue clips are cached with their line timings |
+| Speaking take | 20 seconds, at most 1 MiB |
+| Speaking takes per card | 5 (a take where nothing was heard, or one longer than 20 seconds, counts; a failed request does not) |
+| Concurrent transcriptions | 2, apart from the 2 speech generations |
 
 There are no automatic retries, because a failed request may already have been billed. Disabling
 the plugin cancels a generation that is still running.
@@ -234,11 +284,25 @@ dialogue is sent as one request with all its lines and voices
 Cached audio plays without a key or network connection. Generation uses your ElevenLabs
 quota, and so does each **Regenerate audio**, which always makes a new request.
 
+Speaking questions send each take to ElevenLabs speech-to-text (`POST /v1/speech-to-text`)
+with the language code, right after you press Compare. Each request costs speech-to-text
+quota. A card counts up to 5 requests: kept takes, takes where nothing was heard, and takes
+the service found longer than 20 seconds. A request that fails (an error, a timeout or an
+unreadable reply) does not count, and **Try again** sends the same take again, so a card can
+send more than 5 requests. A failed request may still have been billed. Takes stay in the plugin's memory only. What
+was heard in take 1 is saved with the chat, and the tutor and the background check read it. The takes
+are deleted when the card is answered or dismissed, when its chat is deleted, when you
+turn the switch off, or when the plugin stops. A restart while a card is open loses its
+takes, and the card asks you to record again. The card checks this before take 1 is sent, so the
+send stops there and nothing you entered is lost. ElevenLabs keeps its own logs under its terms;
+turning them off is for enterprise accounts only, so the plugin does not.
+
 ## Question contract
 
-Both question types carry a required `target` in their payload. It has the same shape and
-check as the `target` field the repository adds to the host question tools: each entry is
-a saved item's `{id}` or a word's `{form}`, or the list is `[]`. An unknown id or a form
+The listening, dialogue and speaking question types each carry a required `target` in their
+payload. It has the same shape and check as the `target` field the repository adds to the host
+question tools: each entry is a saved item's `{id}` or a word's `{form}`. A listening or
+dialogue question's list may be `[]`; a speaking question names 1 to 3 words. An unknown id or a form
 with a placeholder sends the call back to the agent. The repository reads this `target`
 when it extracts the chat.
 
@@ -317,16 +381,59 @@ choice, `dontKnow: true` for a recall question the learner did not know), `playb
 `outcome: "audio_unavailable"` with `assessment: "unassessed"`. The app saves one
 confidence per choice question, keyed by its 1-based number: `confidence: { "1": 70 }`.
 
+### Speaking question contract
+
+The plugin contributes `speaking_question` to the **teacher** of the language lesson kinds,
+only while the switch is on (contract version 1, thinking off, so the host's dictation mic
+stays off on the card). The payload:
+
+```ts
+{
+  target: ({ id: number } | { form: string } | { form: string; meaning: string; new: true })[]; // 1 to 3 words the learner should say
+  task: "read_aloud" | "repeat" | "translate" | "reply" | "use_word";
+  language: string;                  // ISO 639-1, optional region
+  sentence: string;                  // the natural sentence, at most 300 characters
+  pronunciation?: string;            // required for zh and ja
+  appears_as?: (string | null)[];    // per target, in order: its form in sentence, or null when absent
+  alsoAccepted?: { sentence: string; pronunciation?: string; appears_as?: (string | null)[] }[]; // up to 5
+  meaning?: string;                  // required for translate
+  line?: { text: string; meaning?: string; speaker?: string };   // reply only, required there
+  word?: { text: string; pronunciation?: string; meaning: string }; // use_word only, required there
+}
+```
+
+`target` is the lesson `target` described above, with 1 to 3 entries. An entry with
+`"new": true` is a second word with the letters of a saved one, and it needs a meaning.
+
+`appears_as` names each target's form in that sentence, as in hinge reading and dictogloss
+("…" between the parts of a split form), or null for a sentence without the word. A sentence
+with no `appears_as` must hold each target in its saved or dictionary form or a known spelling.
+The pose is refused when a sentence holds neither the word nor the form it names.
+
+The saved answer is `{status: "answered"}`, `{status: "skipped"}` or `{status: "dont_know"}`.
+It never holds audio or transcripts. The grading result holds take 1's transcript, for each
+target word its result (heard, not heard, not used in this accepted sentence, or not checked
+when the learner used other words) and the form looked for, the differences from the closest
+accepted sentence, one line per later take, and what was and was not checked. The repository
+saves take 1 on the Spoken ladder of each target word, as the section above says.
+
+In the language practice kinds the plugin contributes the problem type `speaking_practice`
+with the tool `speaking`, only while the switch is on. Its payload is the lesson payload with
+the practice `target` (an id, or a form with a meaning, and `"new": true` for a second word
+with the letters of a saved one). Its submission is the lesson answer. Processing returns the
+lesson grading result.
+
 ## Where the code is
 
 Paths are under `src/speech/`.
 
 - `backend.ts`: what the part registers: the listening and dialogue question types, their instructions, and the handlers the browser calls (status, key, settings, models, voices, `synthesize`, `synthesize-dialogue`).
-- `engine/`: the speech service behind the backend: the provider seam (`provider.ts`), ElevenLabs (`elevenlabs.ts`), the audio cache (`cache.ts`), limits and errors (`limits.ts`), and the service that joins them (`service.ts`).
-- `contract.ts` and `dialogue-contract.ts`: the listening and dialogue question contracts.
+- `speaking-backend.ts`: the speaking question type and practice problem type, registered while the switch is on, and the handlers for takes (`speaking-transcribe`, `speaking-takes`, `speaking-take-audio`).
+- `engine/`: the speech service behind the backend: the provider seam (`provider.ts`), ElevenLabs (`elevenlabs.ts`, which also writes down speaking takes), the speech-to-text seam (`transcriber.ts`), the audio cache (`cache.ts`), limits and errors (`limits.ts`), and the service that joins them (`service.ts`).
+- `contract.ts`, `dialogue-contract.ts` and `speaking-contract.ts`: the listening, dialogue and speaking question contracts. `speaking-compare.ts` compares a take with the accepted sentences; `speaking-takes.ts` holds the takes in memory.
 - `settings-store.ts`, `settings-shape.ts` and `settings-view.ts`: the saved settings, the constants both sides share, and the settings section.
-- `main.ts`: the browser side. It registers the cards and Read aloud, and hands the word page its sound.
-- The cards: `views.ts` and `editor.ts` (listening), `dialogue-views.ts` and `dialogue-editor.ts`, `drill-editor.ts`, `dictogloss-card.ts`, with `dont-know.ts` and `dom.ts`.
+- `main.ts`: the browser side. It registers the cards and Read aloud, and hands the word page its sound. While the switch is on it also registers the check before a speaking answer is sent (`speaking-submit.ts`).
+- The cards: `views.ts` and `editor.ts` (listening), `dialogue-views.ts` and `dialogue-editor.ts`, `drill-editor.ts`, `dictogloss-card.ts`, the speaking card (`speaking-card.ts` with its shared parts and pending top, `speaking-editor.ts`, `speaking-answered.ts`, `speaking-practice-card.ts`, `speaking-marks.ts` and its strings in `speaking-text.ts`) with its state in `speaking-model.ts`, its microphone in `recorder.ts` and its player in `speaking-player.ts`, with `dont-know.ts` and `dom.ts`.
 - The player: `player.ts` plays; `practice-audio.ts` is the cards' gated player; `audio-control.ts` wires the control from `audio-control-state.ts`, `audio-control-parts.ts` and `waveform-view.ts`; `waveform.ts` draws the bars; `playback-state.ts` holds what each card has played; `dialogue-audio.ts` spaces a dialogue's lines; `bridge-audio.ts` reads the backend's audio reply.
 - `read-aloud.ts`: the **Read aloud** action.
 
