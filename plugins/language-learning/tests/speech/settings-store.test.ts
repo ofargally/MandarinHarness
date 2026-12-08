@@ -59,6 +59,7 @@ test("a saved settings file is read field by field: bad fields take their defaul
     provider: "elevenlabs", voiceId: "v-main", modelId: "eleven_flash_v2_5",
     languageVoices: { de: { voiceId: "v-de" } },
     dialogue: { modelId: "eleven_v4", voices: [{ voiceId: "a" }, { voiceId: "b" }, { voiceId: "c" }], showQuestions: "start", pauseSeconds: 0.4, showSpeaker: true },
+    speakingQuestions: false, speakingAutoplay: true,
   });
   assert.equal(store.settings().dialogue.voices.length, MAX_DIALOGUE_VOICES);
 });

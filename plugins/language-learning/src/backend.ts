@@ -20,7 +20,7 @@ function languageScope(pluginId: string) {
   return { scope, set };
 }
 
-export function activate(ctx: PluginBackendContext, options: Omit<ListeningBackendOptions, "sessionKinds" | "targetProblems" | "connect"> = {}): () => void {
+export function activate(ctx: PluginBackendContext, options: Omit<ListeningBackendOptions, "sessionKinds" | "targetProblems" | "targetWords" | "connect" | "registerPracticeProblem"> = {}): () => void {
   // Listening questions and their instructions apply in the language kinds only.
   const languages = languageScope(ctx.manifest.id);
   let connection: RepositoryConnection | undefined;
@@ -32,13 +32,20 @@ export function activate(ctx: PluginBackendContext, options: Omit<ListeningBacke
     // Asked on each due_items call, so next_heard follows the speech settings as they are now.
     ready: (language: string) => speechConnection?.ready(language) ?? false,
   };
+  // Asked on each due_items call too, so next_spoken follows the "Speaking questions" switch as it is now.
+  const spokenReady = (language: string) => speechConnection?.speakingReady(language) ?? false;
   // A correction scene's voices are checked by the speech part too; without it the scene is checked as text only.
   const sceneAudio = { problems: (payload: Parameters<SpeechConnection["sceneProblems"]>[0]) => speechConnection?.sceneProblems(payload) ?? [] };
-  const repository = activateRepository(ctx, { languagesChanged: languages.set, connect: value => { connection = value; }, drillAudio, sceneAudio });
+  const repository = activateRepository(ctx, { languagesChanged: languages.set, connect: value => { connection = value; }, drillAudio, sceneAudio, spokenReady });
   let speech: () => void;
   // Listening poses declare their items in payload.target, checked like the host question tools' target.
   const targetProblems = (chatId: string, target: unknown) => connection?.targetProblems(chatId, target) ?? [];
-  try { speech = activateSpeech(ctx, { ...options, sessionKinds: languages.scope, targetProblems, connect: value => { speechConnection = value; } }); }
+  // A speaking take is compared with the words its question declared.
+  const targetWords = (chatId: string, target: unknown) => connection?.targetWords(chatId, target) ?? [];
+  // The practice speaking question is added through the repository's practice registration. `connection` is set by
+  // activateRepository above.
+  const registerPracticeProblem = connection?.registerPracticeProblem;
+  try { speech = activateSpeech(ctx, { ...options, sessionKinds: languages.scope, targetProblems, targetWords, connect: value => { speechConnection = value; }, ...(registerPracticeProblem ? { registerPracticeProblem } : {}) }); }
   catch (error) { repository(); throw error; }
   let disposed = false;
   return () => {

@@ -11,7 +11,7 @@ test("one activation registers the speech and repository parts once each", t => 
   const h = harness(t, undefined, { languages: ["es"] });
   assert.deepEqual(h.names("handler"), [
     "chat-language", "choose-voice", "dictogloss-listen", "dictogloss-listens", "dictogloss-show", "get-pronunciations", "get-settings", "get-status", "item-detail", "list-models", "list-voices", "overview", "practice-progress", "practice-results", "process-now",
-    "remove-dialogue-voice", "remove-key", "remove-language-voice", "reset-settings", "save-key", "save-repository-settings", "save-speech-settings", "set-language-voice", "story-lines", "story-start", "story-start-shown",
+    "remove-dialogue-voice", "remove-key", "remove-language-voice", "reset-settings", "save-key", "save-repository-settings", "save-speech-settings", "set-language-voice", "speaking-take-audio", "speaking-takes", "speaking-transcribe", "story-lines", "story-start", "story-start-shown",
     "synthesize", "synthesize-dialogue", "word-meanings",
   ]);
   assert.deepEqual(h.names("question"), ["correction-scene", "listening", "listening-dialogue", "typed"], "the Listening questions, the typed task and the correction scene (no word checklist)");
@@ -24,6 +24,20 @@ test("one activation registers the speech and repository parts once each", t => 
   assert.deepEqual(h.names("worker").length, 3);
   assert.equal(h.size("fields"), 1);
   for (const [kind, set] of h.live) if (kind !== "instructions" && kind !== "tools" && kind !== "listener") assert.equal(h.counts.get(kind), set.size, `${kind} registered once`);
+});
+
+test("the speaking question reaches the lesson teacher only while its switch is on", async t => {
+  const h = harness(t, undefined, { languages: ["es"] });
+  await h.call("save-key", { apiKey: KEY });
+  await h.call("list-models");
+  await h.call("save-speech-settings", { voiceId: "voice-1" });
+  assert.deepEqual(h.turn(`${ID}:es-lesson`, "teacher").questionTools, ["correction_scene", "dialogue_question", "listening_question", "typed_question"]);
+  await h.call("save-speech-settings", { speakingQuestions: true });
+  assert.deepEqual(h.names("question"), ["correction-scene", "listening", "listening-dialogue", "speaking", "typed"]);
+  assert.deepEqual(h.turn(`${ID}:es-lesson`, "teacher").questionTools, ["correction_scene", "dialogue_question", "listening_question", "speaking_question", "typed_question"]);
+  assert.deepEqual(h.turn(`${ID}:es-lesson`, "prober").questionTools, ["dialogue_probe", "listening_probe", "typed_probe"]);
+  await h.call("save-speech-settings", { speakingQuestions: false });
+  assert.deepEqual(h.names("question"), ["correction-scene", "listening", "listening-dialogue", "typed"]);
 });
 
 test("the renamed settings operations reach their own part", async t => {
@@ -184,6 +198,36 @@ test("due_items gives next_heard only while Text-to-speech is set up, and next_t
   assert.deepEqual(await next(), ["write_cued", "hear_type"], "Text-to-speech set up: next_heard comes back");
   await h.call("remove-key");
   assert.deepEqual(await next(), ["write_cued", undefined]);
+});
+
+test("due_items gives next_spoken and the spoken abilities only while speaking questions are on and the voice model speaks the session's language", async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "lh-language-learning-backend-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const store = new Store(path.join(directory, "language-repository.sqlite"));
+  for (const [language, form] of [["es", "casa"], ["zh", "米饭"]] as const) {
+    const { itemIds: [id] } = store.saveBatch("c1", `o-${language}`, [{ ref: "a", language, kind: "word", form, form_key: form, meaning: "x" }], [{ modality: "read", task: "options",
+      help: "none", outcome: "right", claim: null, used_form: form, quote: form, fix: null, chat_id: "c1", message_id: `o-${language}`, occurred_at: "2026-11-02T00:00:00.000Z", item_ref: "a" }]);
+    store.db.prepare(`INSERT OR REPLACE INTO item_schedule (item_id, due, due_day, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, learning_steps, state, last_review)
+      VALUES (?, '2020-01-01T00:00:00.000Z', NULL, 1, 5, 0, 0, 1, 0, 0, 1, NULL)`).run(id!);
+  }
+  store.close();
+  const h = harness(t, directory, { languages: ["es", "zh"], sessions: { p1: `${ID}:es-practice`, p2: `${ID}:zh-practice` } });
+  const next = async (chatId: string, kind: string) => {
+    const tools = [...h.live.get("tools")!].flatMap(value => (value as { create(context: object): { name: string; execute(id: string, params: object): Promise<{ details: { items: { next_spoken?: { form: string }; abilities: Record<string, unknown> }[] } }> }[] })
+      .create({ chatId, agent: "practice", sessionKindId: `${ID}:${kind}` }));
+    const item = (await tools.find(tool => tool.name === "due_items")!.execute("call", {})).details.items[0]!;
+    return [item.next_spoken?.form, "say_translate" in item.abilities];
+  };
+  assert.deepEqual(await next("p1", "es-practice"), [undefined, false], "speech not set up");
+  await h.call("save-key", { apiKey: KEY });
+  await h.call("list-models");
+  await h.call("save-speech-settings", { voiceId: "voice-1" });
+  assert.deepEqual(await next("p1", "es-practice"), [undefined, false], "Listening ready, speaking questions off");
+  await h.call("save-speech-settings", { speakingQuestions: true });
+  assert.deepEqual(await next("p1", "es-practice"), ["say_translate", true], "speaking questions on");
+  assert.deepEqual(await next("p2", "zh-practice"), [undefined, false], "the voice model does not speak zh");
+  await h.call("save-speech-settings", { speakingQuestions: false });
+  assert.deepEqual(await next("p1", "es-practice"), [undefined, false], "switched off again");
 });
 
 test("due_items gives no next_heard when the chosen voice model does not speak the session's language", async t => {
